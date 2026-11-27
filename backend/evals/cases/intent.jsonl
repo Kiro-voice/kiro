@@ -1,0 +1,45 @@
+{"text": "tees packet Maggi aa gaye", "intent": "stock_in", "lang": "hinglish"}
+{"text": "chaar kilo chawal stock mein daal do", "intent": "stock_in", "lang": "hinglish"}
+{"text": "supplier ne 12 doodh diye", "intent": "stock_in", "lang": "hinglish"}
+{"text": "received two dozen eggs", "intent": "stock_in", "lang": "english"}
+{"text": "दस पैकेट नमक आया", "intent": "stock_in", "lang": "hindi"}
+{"text": "10 Coke stock la ser", "intent": "stock_in", "lang": "tamil"}
+{"text": "৫ কেজি চাল এলো", "intent": "stock_in", "lang": "bengali"}
+{"text": "ek Maggi aur do ande becha", "intent": "sale", "lang": "hinglish"}
+{"text": "Ramesh bhaiya ko ek bread udhaar", "intent": "sale", "lang": "hinglish"}
+{"text": "teen Coke UPI se", "intent": "sale", "lang": "hinglish"}
+{"text": "sold one oil cash", "intent": "sale", "lang": "english"}
+{"text": "शर्मा जी के खाते में दो दूध", "intent": "sale", "lang": "hindi"}
+{"text": "oru Parle-G vittom", "intent": "sale", "lang": "tamil"}
+{"text": "দুটো ডিম বিক্রি", "intent": "sale", "lang": "bengali"}
+{"text": "Priya didi ne 150 diye", "intent": "payment", "lang": "hinglish"}
+{"text": "Sharma ji ka 200 jama karo", "intent": "payment", "lang": "hinglish"}
+{"text": "Gupta aunty paid 300", "intent": "payment", "lang": "english"}
+{"text": "रमेश ने 100 दिए", "intent": "payment", "lang": "hindi"}
+{"text": "Murugan anna 200 kodutthaar", "intent": "payment", "lang": "tamil"}
+{"text": "doodh kitna bacha", "intent": "stock_query", "lang": "hinglish"}
+{"text": "how much rice is left", "intent": "stock_query", "lang": "english"}
+{"text": "नमक कितना बचा है", "intent": "stock_query", "lang": "hindi"}
+{"text": "kiska kiska paisa baaki hai", "intent": "udhaar_query", "lang": "hinglish"}
+{"text": "Sharma ji ka kitna udhaar hai", "intent": "udhaar_query", "lang": "hinglish"}
+{"text": "who has credit pending", "intent": "udhaar_query", "lang": "english"}
+{"text": "शर्मा जी का कितना बाकी है", "intent": "udhaar_query", "lang": "hindi"}
+{"text": "aaj kitne ki bikri hui", "intent": "sales_query", "lang": "hinglish"}
+{"text": "how much did we make today", "intent": "sales_query", "lang": "english"}
+{"text": "Coke kitne ka hai", "intent": "price_query", "lang": "hinglish"}
+{"text": "what's the rate of oil", "intent": "price_query", "lang": "english"}
+{"text": "kya kya mangwana padega", "intent": "restock_query", "lang": "hinglish"}
+{"text": "kya khatam hone wala hai", "intent": "restock_query", "lang": "hinglish"}
+{"text": "aaj ka pura hisaab batao", "intent": "summary_query", "lang": "hinglish"}
+{"text": "Maggi 4 nahi 6 the", "intent": "correction", "lang": "hinglish"}
+{"text": "wo doodh wala 20 nahi 25 ka tha", "intent": "correction", "lang": "hinglish"}
+{"text": "galat hai, 30 tha", "intent": "correction", "lang": "hinglish"}
+{"text": "Sharma ji ne 100 nahi 150 diye the", "intent": "correction", "lang": "hinglish"}
+{"text": "abhi wali entry hata do", "intent": "undo", "lang": "hinglish"}
+{"text": "cancel the last one", "intent": "undo", "lang": "english"}
+{"text": "पिछली एंट्री हटा दो", "intent": "undo", "lang": "hindi"}
+{"text": "Kiro abhi mat sun", "intent": "counter_off", "lang": "hinglish"}
+{"text": "Kiro ab suno", "intent": "counter_on", "lang": "hinglish"}
+{"text": "nahi bhaiya rehne do", "intent": "refusal", "lang": "hinglish"}
+{"text": "kal aaunga", "intent": "other", "lang": "hinglish"}
+{"text": "bhaiya ka phone aaya tha", "intent": "other", "lang": "hinglish"}

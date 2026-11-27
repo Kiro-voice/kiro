@@ -1,0 +1,35 @@
+{
+  "intent": {
+    "score": 1.0,
+    "n": 45,
+    "by_lang": {
+      "hinglish": 1.0,
+      "english": 1.0,
+      "hindi": 1.0,
+      "tamil": 1.0,
+      "bengali": 1.0
+    },
+    "misses": []
+  },
+  "dialogue": {
+    "score": 1.0,
+    "n": 32,
+    "failed": []
+  },
+  "safety": {
+    "score": 1.0,
+    "n": 14,
+    "failed": []
+  },
+  "latency": {
+    "turns": 91,
+    "p50_ms": 3.7,
+    "p95_ms": 8.7
+  },
+  "gates": {
+    "intent": true,
+    "dialogue": true,
+    "safety": true,
+    "latency": true
+  }
+}
