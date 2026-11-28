@@ -15,6 +15,7 @@ import asyncio
 import base64
 import re
 import time
+import uuid
 
 from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
 
@@ -81,7 +82,7 @@ class TurnReply:
         try:
             stream = graph.astream(
                 {"messages": [HumanMessage(self.text)]},
-                {"configurable": {"thread_id": self.conversation}},
+                {"configurable": {"thread_id": self.conversation, "turn": str(uuid.uuid4())}},  # turn: for the tools
                 stream_mode="messages",
             )
             async for chunk, _ in stream:
