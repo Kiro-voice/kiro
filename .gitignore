@@ -1,8 +1,2 @@
 .env
-backend/.venv/
-backend/kiro.db
-backend/**/__pycache__/
-backend/.pytest_cache/
-frontend/node_modules/
-frontend/dist/
-.DS_Store
+test_files
