@@ -11,6 +11,62 @@ Hinglish, and kiro writes it down:
 kiro reads every entry back so mistakes get caught, warns about low stock, and has a dashboard showing stock,
 today's sales and pending udhaar, updated live.
 
+## What we built
+
+**How one sentence flows:** mic → silence detector → Sarvam transcript → wake word "Kiro" → turn detector →
+agent (tools + database) → spoken reply, streamed → dashboard updates
+
+### Speech to text
+- **Tried:** local Whisper (tiny, base, small; on CPU and the Mac's GPU), Groq's Whisper large-v3-turbo, and Sarvam saaras:v4.
+- **Benchmark on our own recordings (9 Hinglish sentences):** Groq Whisper got only 5 of 9 fully right, wrote a
+  name wrong ("Dhairya" became "धहरे") and kept switching between Hindi, Urdu and Roman script. Sarvam got all of
+  them right and was only about 60 ms slower. Local Whisper did badly on live speech. **We chose Sarvam.**
+- **Half a second of silence added before each clip:** without it, Sarvam and Whisper misheard "Kiro" on clips cut
+  tightly by the silence detector ("Quero", "Kilo").
+
+### Always listening, but only to speech
+- **The mic stays on all day**, like ChatGPT voice. A silence detector (Silero VAD, on the CPU, which beat the Mac's
+  GPU) cuts out silence and sends only speech, so silence and background noise never cost Sarvam credits.
+- **Noise suppression:** we built our own in Python (WebRTC noise suppression, high-pass filter, automatic volume)
+  and checked it doesn't hurt accuracy. The browser's version is the other option; it's one setting in `config.yaml`.
+  Echo cancellation is always on.
+
+### Wake word "Kiro"
+- **Tried:** local and Groq Whisper (inconsistent). **The reliable answer: look for the word in Sarvam's transcript.**
+- **"Kiro" alone never sends an empty turn:** kiro waits up to 10 s for the sentence, so the agent is never called
+  for nothing.
+
+### Turn detection: knowing when you've finished talking
+- **indic-smart-turn** (Pipecat's Smart Turn model retrained on Indian languages) listens to how the sentence sounds,
+  not just to silence. It takes 83–122 ms on the CPU.
+- **Sounds finished:** kiro waits 0.7 s more. If you speak again in that time, the turn carries on.
+- **Sounds unfinished:** kiro waits up to 10 s for the rest.
+
+### The agent
+- **One LangGraph agent with 13 tools:** stock in, sales (cash, UPI or udhaar), udhaar given and paid back, new
+  customers and items, price changes, fixing an entry, and lookups for stock, what to restock, udhaar, and today's
+  sales and summary.
+- **Checks enforced in code, not just asked for in the prompt.** For example:
+  - A new customer or item is created only after the shopkeeper says yes.
+  - A sale over ₹2,000, or a large quantity, is saved only after he confirms it.
+  - Names match despite spelling differences and "जी" or "भैया", but शर्मा and वर्मा are never mixed up.
+- **About half the tokens per save:**
+  - After a save, kiro's spoken read-back is built from the saved result in code, instead of a second model call.
+  - Older tool results are trimmed in memory, and the model remembers only the last 6 messages.
+  - **Result:** a save went from about 5,000–6,000 tokens to about 2,000–2,700.
+
+### Streaming: why it feels fast
+- **kiro's reply is spoken sentence by sentence as it's written**, over Sarvam's streaming voice, which connects
+  while the agent is still thinking.
+- **kiro starts speaking about 1–1.5 s after you stop talking.**
+- **Speech safety:**
+  - A reply line with nothing to say (like an emoji) is skipped. Sarvam rejected one, which broke a turn.
+  - The same sentence is never spoken twice in one turn.
+
+### Dashboard
+A live dashboard shows today's sales and how they were paid, pending udhaar, stock with low items highlighted, and
+the udhaar history. It updates on its own after every save.
+
 ## Setup
 
 You need [Docker](https://www.docker.com/products/docker-desktop/).
