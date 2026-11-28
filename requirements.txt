@@ -1,0 +1,16 @@
+# Install: pip install -r requirements.txt
+sarvamai==0.1.50
+groq==1.7.0
+python-dotenv==1.1.0
+PyYAML==6.0.2
+numpy==2.4.1
+sherpa-onnx==2.0.3
+pywebrtc-audio==0.2.0
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+
+# Local wake word check: only on Apple Silicon Macs. Elsewhere the wake word check falls back to Groq.
+mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
+
+# Models (not installed by pip, kept in models/):
+#   models/silero_vad.onnx  from https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx

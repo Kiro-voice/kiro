@@ -1,0 +1,27 @@
+# Which service turns speech into text: groq or sarvam
+stt_provider: sarvam
+
+# How the wake word is checked:
+#   local - Whisper on this Mac reads the first few seconds of each sentence (free)
+#   groq   - each sentence is sent to Groq, and kept only if the transcript starts with the wake word
+#   sarvam - same, but with Sarvam (uses Sarvam credits for every sentence)
+wake_word_mode: sarvam
+
+# Spellings that count as the wake word (Roman and Hindi script), as seen in tests
+wake_words: [kiro, kero, kirau, hero, कीरो, किरो, वीरो, کیرو]
+
+# How much of each sentence local Whisper reads to look for the wake word
+wake_check_seconds: 3
+
+# After the wake word, every sentence in this many seconds is transcribed (timer does not restart)
+listen_window_seconds: 15
+
+local_whisper_model: mlx-community/whisper-small-mlx
+groq_model: whisper-large-v3-turbo
+
+# Who cleans the mic audio (noise suppression + automatic volume): browser or python
+noise_suppression: browser
+
+# Python (WebRTC) noise suppression strength, used only when noise_suppression is python: 0 (light) to 3 (strong)
+noise_suppression_level: 1
+
