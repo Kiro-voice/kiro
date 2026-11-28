@@ -8,10 +8,23 @@ stt_provider: sarvam
 wake_word_mode: sarvam
 
 # Spellings that count as the wake word (Roman and Hindi script), as seen in tests
-wake_words: [kiro, kero, kirau, hero, कीरो, किरो, वीरो, کیرو]
+wake_words: [kiro, kero, kirau, hero, कीरो, किरो, वीरो, हीरो, केरो, किरौ, کیرو]
 
 # How much of each sentence local Whisper reads to look for the wake word
 wake_check_seconds: 3
+
+# Silence that ends a piece of speech; the turn model then checks if the speaker has finished.
+# 0.2 s is what Pipecat recommends with Smart Turn (it matches the model's training data).
+pause_seconds: 0.2
+
+# Turn model file: base-fp32, base-int8, tiny-fp32 or tiny-int8 (in models/indic-smart-turn/)
+turn_model: base-fp32
+
+# Above this chance the speaker counts as finished (0 to 1)
+turn_finished_above: 0.5
+
+# If the speaker sounds unfinished, the turn still ends after this much silence (Pipecat's default)
+turn_wait_seconds: 3
 
 # After the wake word, every sentence in this many seconds is transcribed (timer does not restart)
 listen_window_seconds: 15
@@ -25,3 +38,28 @@ noise_suppression: browser
 # Python (WebRTC) noise suppression strength, used only when noise_suppression is python: 0 (light) to 3 (strong)
 noise_suppression_level: 1
 
+# Groq model the agent runs on
+groq_llm_model: openai/gpt-oss-20b
+
+# How long gpt-oss thinks before answering: low, medium or high (low is fastest)
+agent_reasoning: low
+
+# Instructions given to the agent before every turn
+system_prompt: >-
+  You are Kiro, a female voice assistant in a small Indian kirana shop; always use feminine Hindi forms
+  (for example करती हूँ, समझ गई). The shopkeeper speaks Hindi or Hinglish.
+  When they want to record stock coming in, a sale or udhaar, ask about the shop's records,
+  or want today's summary, call the matching tool. Otherwise just reply.
+  Your reply is spoken aloud: one or two short sentences of Hindi in Devanagari script, with no lists or symbols.
+
+# Played while the agent works: when it calls a tool, or hasn't started replying after instant_reply_after_seconds
+# instant_replies_on: true or false
+instant_replies_on: false
+instant_reply_after_seconds: 1.5
+# After an instant reply, the real reply starts at least this long after the phrase finishes
+instant_reply_gap_seconds: 2
+instant_replies:
+  - ठीक है
+  - ओके
+  - ठीक है, देख रहे हैं
+  - देख के बताती हूँ

@@ -1,4 +1,4 @@
-"""Speech to text with Sarvam: audio bytes in, Roman (Hinglish) text out."""
+"""Speech to text with Sarvam: audio bytes in, Devanagari text out (numbers as digits)."""
 
 import os
 
@@ -13,7 +13,7 @@ def speech_to_text(audio: bytes) -> str:
     response = client.speech_to_text.transcribe(
         file=("audio", audio),
         model="saaras:v4",
-        mode="translit",          # always return Roman script
-        language_code="unknown",  # let Sarvam detect the language
+        mode="transcribe",       # Hindi in Devanagari script; numbers come out as digits
+        language_code="hi-IN",    # fixed to Hindi: guessing gave other scripts (e.g. Punjabi) on short pieces
     )
     return response.transcript

@@ -1,0 +1,138 @@
+"""Replies to one finished turn, streaming everything out as events for the page.
+
+  - The agent (agent/graph.py) starts on the turn's text; Sarvam's streaming voice connects meanwhile.
+  - If the agent asks for a tool, or hasn't started its reply after instant_reply_after_seconds,
+    an instant reply plays ("ठीक है, देख रहे हैं"). Otherwise kiro just speaks the agent's reply.
+  - The reply text streams in; each finished sentence goes straight to Sarvam's voice.
+  - After an instant reply, the real reply's text and audio are held back until the instant phrase has
+    finished plus instant_reply_gap_seconds, so the two never overlap. (Its audio is still made right away.)
+
+Events: log, reply (text of one sentence; instant=True for an instant reply), tool (a tool call and its result),
+        audio (raw 16-bit mono samples, base64, with sample_rate)
+"""
+
+import asyncio
+import base64
+import re
+import time
+
+from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
+
+from agent import instant
+from agent.graph import graph
+from voice.config import settings
+from voice.tts import SPEECH_SAMPLE_RATE
+from voice.tts_stream import speech_stream
+
+SENTENCE_END = re.compile(r"[।!?]|\.(?!\d)")  # a full stop inside a number like 2.5 doesn't end a sentence
+
+
+async def reply_to_turn(text: str, at: float, conversation: str):
+    """Yields events as they happen, for one turn. Turns with the same conversation id share chat history."""
+    events = asyncio.Queue()
+    replying = asyncio.create_task(TurnReply(text, at, conversation, events).run())
+    while (event := await events.get()) is not None:
+        yield event
+    await replying  # raises if something failed
+
+
+class TurnReply:
+    def __init__(self, text: str, at: float, conversation: str, events: asyncio.Queue):
+        self.text, self.at, self.conversation, self.events = text, at, conversation, events
+        self.start = time.time()
+        self.instant_given = False
+        self.reply_started = False   # first sentence of the agent's reply sent to the voice
+        self.first_audio = False
+        self.hold_until = 0.0         # the real reply waits until this time (set after an instant reply)
+
+    async def run(self):
+        chunks = asyncio.Queue()
+        thinking = asyncio.create_task(self.think(chunks))
+        timer = asyncio.create_task(self.instant_if_slow())
+        try:
+            async with speech_stream(self.on_audio) as speech:  # connects while the agent thinks
+                await self.log("voice", "streaming voice connected")
+                sentence = ""
+                while (chunk := await chunks.get()) is not None:
+                    if isinstance(chunk, ToolMessage):
+                        await self.log("tool", f"{chunk.name} returned “{chunk.content}”")
+                        await self.events.put({"type": "tool", "at": self.at, "name": chunk.name, "result": chunk.content})
+                        continue
+                    if chunk.tool_call_chunks:
+                        names = [c["name"] for c in chunk.tool_call_chunks if c.get("name")]
+                        if names:
+                            await self.log("agent", f"asked for tool {', '.join(names)}")
+                        await self.give_instant("the agent asked for a tool")
+                    sentence += chunk.content
+                    while match := SENTENCE_END.search(sentence):
+                        await self.speak(speech, sentence[: match.end()])
+                        sentence = sentence[match.end() :]
+                if sentence.strip():
+                    await self.speak(speech, sentence)
+            await thinking  # raises if the agent failed
+            await self.log("agent", "reply finished")
+        finally:
+            timer.cancel()
+            thinking.cancel()
+            await self.events.put(None)
+
+    async def think(self, chunks: asyncio.Queue):
+        """Runs the agent and passes on what it streams: reply text, tool requests, tool results."""
+        try:
+            stream = graph.astream(
+                {"messages": [HumanMessage(self.text)]},
+                {"configurable": {"thread_id": self.conversation}},
+                stream_mode="messages",
+            )
+            async for chunk, _ in stream:
+                if isinstance(chunk, (AIMessageChunk, ToolMessage)):
+                    await chunks.put(chunk)
+        finally:
+            await chunks.put(None)
+
+    async def speak(self, speech, sentence: str):
+        sentence = sentence.strip()
+        if not sentence:
+            return
+        if not self.reply_started:
+            self.reply_started = True
+            await self.log("agent", "reply started")
+        await speech.say(sentence)  # starts making the audio now, even if it has to wait to be sent
+        await self.wait_for_gap()
+        await self.events.put({"type": "reply", "at": self.at, "text": sentence})
+
+    async def instant_if_slow(self):
+        await asyncio.sleep(settings["instant_reply_after_seconds"])
+        await self.give_instant(f"no reply after {settings['instant_reply_after_seconds']}s")
+
+    async def give_instant(self, reason: str):
+        if not settings["instant_replies_on"] or self.instant_given or self.reply_started:
+            return
+        self.instant_given = True
+        phrase, pcm = instant.pick()
+        await self.log("instant", f"“{phrase}”, because {reason}")
+        await self.events.put({"type": "reply", "at": self.at, "text": phrase, "instant": True})
+        await self.on_audio(pcm, instant=True)
+        phrase_seconds = len(pcm) / 2 / SPEECH_SAMPLE_RATE  # 16-bit samples: 2 bytes each
+        self.hold_until = time.time() + phrase_seconds + settings["instant_reply_gap_seconds"]
+        await self.log("instant", f"phrase lasts {phrase_seconds:.1f}s; real reply held for at least "
+                                  f"{phrase_seconds + settings['instant_reply_gap_seconds']:.1f}s from now")
+
+    async def wait_for_gap(self):
+        """After an instant reply, waits until the phrase has finished plus the gap."""
+        delay = self.hold_until - time.time()
+        if delay > 0:
+            await asyncio.sleep(delay)
+
+    async def on_audio(self, pcm: bytes, instant: bool = False):
+        if not instant:
+            await self.wait_for_gap()
+        if not self.first_audio:
+            self.first_audio = True
+            await self.log("voice", "first audio ready")
+        audio = base64.b64encode(pcm).decode()
+        await self.events.put({"type": "audio", "audio": audio, "sample_rate": SPEECH_SAMPLE_RATE})
+
+    async def log(self, stage: str, message: str):
+        ms = round((time.time() - self.start) * 1000)
+        await self.events.put({"type": "log", "at": self.at, "stage": stage, "message": f"{message} ({ms} ms after the turn ended)"})

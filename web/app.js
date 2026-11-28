@@ -1,149 +1,261 @@
-// Streams the mic to the server at 16 kHz and shows everything that comes back.
-const button = document.getElementById("toggle");
-const statusLine = document.getElementById("status");
-const level = document.getElementById("level");
-const transcripts = document.getElementById("transcripts");
-const logList = document.getElementById("log");
+// The kiro test page, in React (loaded from a CDN, no build step; htm lets us write HTML-like markup in plain JS).
+import React, { useEffect, useRef, useState } from "https://esm.sh/react@18.3.1";
+import { createRoot } from "https://esm.sh/react-dom@18.3.1/client?deps=react@18.3.1";
+import htm from "https://esm.sh/htm@3.1.1";
+import { Activity as ActivityIcon, Keyboard, MessageSquare, Mic, MicOff, Terminal } from "https://esm.sh/lucide-react@0.468.0?deps=react@18.3.1";
+import { VoiceConnection, chime } from "./voice.js";
 
-let socket, audioContext, stream, countdown;
-let buffer = [];
-let speaking = false;   // true while kiro's reply plays; mic audio is dropped then
-let replyQueue = [];    // replies waiting to be played
-let lastAt = 0;         // stream time of the latest server event, for browser log lines
+const html = htm.bind(React.createElement);
 
-button.onclick = () => (socket ? stop() : start());
+function App() {
+  const [settings, setSettings] = useState(null);
+  const [running, setRunning] = useState(false);
+  const [level, setLevel] = useState(0);
+  const [speaking, setSpeaking] = useState(false);
+  const [holding, setHolding] = useState(false);       // Space held: talking without the wake word
+  const [thinking, setThinking] = useState(false);     // a turn went to the agent, no reply yet
+  const [secondsLeft, setSecondsLeft] = useState(null); // listening window countdown; null when closed
+  const [chat, setChat] = useState([]);                // {who: "you" | "kiro", text, instant, open}
+  const [hearing, setHearing] = useState([]);          // transcripts of the turn still being spoken
+  const [tools, setTools] = useState([]);              // tool calls, newest first
+  const [logs, setLogs] = useState([]);                // debug log, newest first
 
-async function start() {
-  const { noise_suppression } = await (await fetch("/settings")).json();
-  const browserCleans = noise_suppression === "browser"; // otherwise Python does it
-  stream = await navigator.mediaDevices.getUserMedia({
-    audio: {
-      channelCount: 1,
-      noiseSuppression: browserCleans,
-      autoGainControl: browserCleans,
-      echoCancellation: true, // always on: needs the speaker signal, which only the browser has
-    },
-  });
-  audioContext = new AudioContext({ sampleRate: 16000 });
-  await audioContext.audioWorklet.addModule("mic-worklet.js");
-  const mic = new AudioWorkletNode(audioContext, "mic-capture");
-  audioContext.createMediaStreamSource(stream).connect(mic);
+  const [notice, setNotice] = useState("");             // short hint, e.g. Space pressed with the mic off
 
-  socket = new WebSocket(`ws://${location.host}/listen`);
-  socket.binaryType = "arraybuffer";
-  socket.onmessage = (msg) => show(JSON.parse(msg.data));
-  socket.onclose = () => stop();
+  const connection = useRef(null);
+  const runningNow = useRef(false);
+  const speakingNow = useRef(false);
+  const lastAt = useRef(0); // stream time of the latest server event, for browser log lines
 
-  // Send about every 100 ms (1600 samples), and show how loud the mic is.
-  mic.port.onmessage = ({ data }) => {
-    if (speaking) return; // kiro is talking: don't send its own voice back
-    buffer.push(...data);
-    if (buffer.length >= 1600 && socket.readyState === WebSocket.OPEN) {
-      const loudness = Math.sqrt(buffer.reduce((sum, s) => sum + s * s, 0) / buffer.length);
-      level.value = Math.min(1, loudness * 10);
-      socket.send(Int16Array.from(buffer, (s) => Math.max(-1, Math.min(1, s)) * 32767).buffer);
-      buffer = [];
+  useEffect(() => {
+    fetch("/settings").then((r) => r.json()).then(setSettings);
+  }, []);
+
+  // Listening window countdown. Paused while kiro speaks: the server's window clock also stops then.
+  useEffect(() => {
+    if (secondsLeft === null) return;
+    const timer = setInterval(() => {
+      if (!speakingNow.current) setSecondsLeft((s) => (s > 0 ? s - 1 : s));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [secondsLeft === null]);
+
+  // Hold Space to talk without saying "Kiro"; letting go sends the turn.
+  // Always handled by the page (capture phase), so Space never scrolls or clicks the focused button.
+  useEffect(() => {
+    let held = false;
+    let noticeTimer;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      setHolding(false);
+      connection.current?.talk(false);
+    };
+    const down = (e) => {
+      if (e.code !== "Space") return;
+      e.preventDefault();
+      if (e.repeat || held) return;
+      if (!runningNow.current) {
+        setNotice("Turn the mic on first: click the mic button");
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => setNotice(""), 2500);
+        return;
+      }
+      held = true;
+      setHolding(true);
+      connection.current?.talk(true);
+    };
+    const up = (e) => {
+      if (e.code !== "Space") return;
+      e.preventDefault();
+      release();
+    };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up, true);
+    window.addEventListener("blur", release); // switching windows while holding counts as letting go
+    return () => {
+      window.removeEventListener("keydown", down, true);
+      window.removeEventListener("keyup", up, true);
+      window.removeEventListener("blur", release);
+    };
+  }, []);
+
+  const addLog = (entry) => setLogs((l) => [entry, ...l]);
+
+  function handle(event) {
+    if (event.at !== undefined) lastAt.current = event.at;
+    switch (event.type) {
+      case "transcript":
+        setHearing((h) => [...h, event.text]);
+        break;
+      case "turn":
+        setHearing([]);
+        setChat((c) => [...c, { who: "you", text: event.text }]);
+        setThinking(true);
+        break;
+      case "reply":
+        if (!event.instant) setThinking(false); // after an instant reply, keep the dots until the real reply
+        setChat((c) => {
+          const last = c[c.length - 1];
+          if (!event.instant && last?.who === "kiro" && last.open && !last.instant) {
+            return [...c.slice(0, -1), { ...last, text: `${last.text} ${event.text}` }];
+          }
+          return [...c, { who: "kiro", text: event.text, instant: !!event.instant, open: true }];
+        });
+        break;
+      case "reply_end":
+        setThinking(false);
+        setChat((c) => c.map((m) => ({ ...m, open: false })));
+        break;
+      case "tool":
+        setTools((t) => [event, ...t]);
+        break;
+      case "wake":
+        chime();
+        setSecondsLeft(event.seconds);
+        break;
+      case "log":
+        addLog(event);
+        if (event.stage === "window" && event.message.startsWith("closed")) setSecondsLeft(null);
+        break;
     }
-  };
-
-  button.textContent = "Stop";
-  setIdleStatus();
-}
-
-function stop() {
-  socket?.close();
-  stream?.getTracks().forEach((t) => t.stop());
-  audioContext?.close();
-  clearInterval(countdown);
-  socket = audioContext = stream = null;
-  buffer = [];
-  replyQueue = [];
-  level.value = 0;
-  button.textContent = "Start";
-  statusLine.textContent = "Stopped";
-  statusLine.className = "";
-}
-
-function show(event) {
-  if (event.at !== undefined) lastAt = event.at;
-  if (event.type === "transcript") {
-    addTranscript("You", event.text);
-  } else if (event.type === "reply") {
-    addTranscript("Kiro", event.text);
-  } else if (event.type === "speech") {
-    replyQueue.push(event.audio);
-    if (!speaking) playNextReply();
-  } else if (event.type === "wake") {
-    chime();
-    startCountdown(event.seconds);
-  } else {
-    addLog(event);
-    if (event.stage === "window" && event.message.startsWith("closed")) setIdleStatus();
   }
-}
 
-function addTranscript(who, text) {
-  const li = document.createElement("li");
-  li.className = who.toLowerCase();
-  li.textContent = `${who}: ${text}`;
-  transcripts.prepend(li);
-}
-
-// Plays replies one at a time. The mic is paused until the last one finishes.
-function playNextReply() {
-  if (replyQueue.length === 0) {
-    speaking = false;
-    addLog({ at: lastAt, stage: "browser", message: "kiro finished speaking, mic on" });
-    return;
+  async function start() {
+    setChat([]); setHearing([]); setTools([]); setLogs([]); setSecondsLeft(null); setThinking(false);
+    connection.current = new VoiceConnection({
+      onEvent: handle,
+      onLevel: setLevel,
+      onSpeaking: (s) => { speakingNow.current = s; setSpeaking(s); },
+      onBrowserLog: (message) => addLog({ at: lastAt.current, stage: "browser", message }),
+      onClose: stop,
+    });
+    await connection.current.start(settings.noise_suppression);
+    runningNow.current = true;
+    setRunning(true);
   }
-  if (!speaking) addLog({ at: lastAt, stage: "browser", message: "kiro speaking, mic paused" });
-  speaking = true;
-  buffer = [];
-  const audio = new Audio(`data:audio/wav;base64,${replyQueue.shift()}`);
-  audio.onended = playNextReply;
-  audio.onerror = playNextReply;
-  audio.play();
+
+  function stop() {
+    connection.current?.stop();
+    connection.current = null;
+    runningNow.current = false;
+    speakingNow.current = false;
+    setRunning(false); setSpeaking(false); setHolding(false); setThinking(false); setSecondsLeft(null); setLevel(0);
+  }
+
+  const status = !running ? ["Mic off", "off"]
+    : speaking ? ["Kiro is speaking", "speaking"]
+    : holding ? ["Talking… let go of Space to send", "holding"]
+    : thinking ? ["Kiro is thinking…", "thinking"]
+    : secondsLeft !== null ? [`Listening, ${secondsLeft}s left`, "awake"]
+    : ["Say “Kiro” or hold Space", "idle"];
+
+  return html`
+    <header>
+      <div class="brand">
+        <h1>kiro</h1>
+        <span>voice bookkeeping · test console</span>
+      </div>
+      ${settings && html`<${SettingChips} settings=${settings} />`}
+    </header>
+
+    <section class="controls">
+      <button
+        class=${`mic ${running ? "on" : ""} ${holding ? "holding" : ""} ${speaking ? "speaking" : ""}`}
+        style=${running && !speaking ? { boxShadow: `0 0 0 ${6 + level * 30}px var(--ring)` } : {}}
+        disabled=${!settings}
+        onClick=${(e) => { e.currentTarget.blur(); running ? stop() : start(); }}
+        title=${running ? "Stop listening" : "Start listening"}
+      >
+        <${running ? Mic : MicOff} size=${40} strokeWidth=${1.8} />
+      </button>
+      <div class="control-text">
+        <span class=${`status ${status[1]}`}>${status[0]}</span>
+        ${notice && html`<span class="notice">${notice}</span>`}
+        <span class="hint">
+          ${running ? "Click the mic to stop" : "Click the mic to start"}
+          <span class="sep">·</span>
+          <${Keyboard} size=${14} /> Hold <kbd>Space</kbd> to talk without saying “Kiro”
+        </span>
+      </div>
+    </section>
+
+    <main>
+      <${Conversation} chat=${chat} hearing=${hearing} thinking=${thinking} />
+      <${Activity} tools=${tools} />
+    </main>
+
+    <${DebugLog} logs=${logs} />
+  `;
 }
 
-function addLog(event) {
-  const li = document.createElement("li");
-  li.className = event.stage.replace(" ", "-");
-  li.textContent = `${event.at.toFixed(1)}s  [${event.stage}]  ${event.message}`;
-  logList.prepend(li);
+function SettingChips({ settings }) {
+  const chips = [
+    ["Speech to text", settings.stt_provider],
+    ["Wake word", settings.wake_word_mode],
+    ["Turn model", settings.turn_model],
+    ["Agent", settings.agent_model],
+    ["Noise suppression", settings.noise_suppression],
+    ["Instant replies", settings.instant_replies_on ? "on" : "off"],
+    ["Interrupting kiro", settings.interrupting_on ? "on" : "off (mic paused while kiro speaks; planned: say “Kiro”)"],
+  ];
+  return html`
+    <div class="chips">
+      ${chips.map(([name, value]) => html`
+        <span key=${name} class=${`chip ${value.startsWith("off") ? "off" : ""}`}>${name}: <b>${value}</b></span>`)}
+    </div>
+  `;
 }
 
-function setIdleStatus() {
-  clearInterval(countdown);
-  statusLine.textContent = "Listening… say “Kiro” to start";
-  statusLine.className = "";
+function Conversation({ chat, hearing, thinking }) {
+  const bottom = useRef(null);
+  useEffect(() => { bottom.current?.scrollIntoView({ block: "nearest" }); }, [chat, hearing, thinking]);
+  return html`
+    <section class="panel">
+      <h2><${MessageSquare} size=${16} /> Conversation</h2>
+      <div class="chat">
+        ${chat.length === 0 && hearing.length === 0 && html`<p class="empty">Click the mic, then say “Kiro” and talk, or hold Space.</p>`}
+        ${chat.map((m, i) => html`
+          <div key=${i} class=${`bubble ${m.who} ${m.instant ? "instant" : ""}`}>
+            <span class="who">${m.who === "you" ? "You" : m.instant ? "Kiro (instant)" : "Kiro"}</span>
+            ${m.text}
+          </div>`)}
+        ${hearing.length > 0 && html`
+          <div class="bubble you hearing"><span class="who">You (still talking…)</span>${hearing.join(" ")}</div>`}
+        ${thinking && html`<div class="bubble kiro thinking"><span class="who">Kiro</span><span class="dots"><i></i><i></i><i></i></span></div>`}
+        <div ref=${bottom}></div>
+      </div>
+    </section>
+  `;
 }
 
-function startCountdown(seconds) {
-  clearInterval(countdown);
-  let left = seconds;
-  // Paused while kiro speaks: the server's window clock also stops then, since no mic audio arrives.
-  const tick = () => {
-    statusLine.textContent = `Kiro is listening, ${left}s left`;
-    statusLine.className = "awake";
-    if (left <= 0) return setIdleStatus();
-    if (!speaking) left--;
-  };
-  tick();
-  countdown = setInterval(tick, 1000);
+// Tool calls for now; this is where database updates will show once the tools save records.
+function Activity({ tools }) {
+  return html`
+    <section class="panel">
+      <h2><${ActivityIcon} size=${16} /> Activity</h2>
+      ${tools.length === 0 && html`<p class="empty">Tool calls show here. Records will show here once the database is connected.</p>`}
+      <ul class="tools">
+        ${tools.map((t, i) => html`
+          <li key=${tools.length - i}>
+            <div class="tool-head"><b>${t.name}</b><span class="at">${t.at.toFixed(1)}s</span></div>
+            <div class="tool-result">${t.result}</div>
+          </li>`)}
+      </ul>
+    </section>
+  `;
 }
 
-// Short two-note sound made in the browser, so no audio file is needed.
-function chime() {
-  const ctx = new AudioContext();
-  [660, 880].forEach((freq, i) => {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.frequency.value = freq;
-    gain.gain.setValueAtTime(0.2, ctx.currentTime + i * 0.12);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.2);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(ctx.currentTime + i * 0.12);
-    osc.stop(ctx.currentTime + i * 0.12 + 0.2);
-  });
-  setTimeout(() => ctx.close(), 600);
+function DebugLog({ logs }) {
+  return html`
+    <section class="panel">
+      <h2><${Terminal} size=${16} /> Debug log</h2>
+      <ul id="log">
+        ${logs.map((e, i) => html`
+          <li key=${logs.length - i} class=${e.stage.replace(" ", "-")}>${`${e.at.toFixed(1)}s  [${e.stage}]  ${e.message}`}</li>`)}
+      </ul>
+    </section>
+  `;
 }
+
+createRoot(document.getElementById("root")).render(html`<${App} />`);

@@ -3,37 +3,87 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>kiro voice test</title>
+  <title>kiro</title>
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; }
-    button { font-size: 1.2rem; padding: 0.6rem 2rem; }
-    #status { margin: 1rem 0 0.4rem; color: #555; padding: 0.4rem 0.6rem; border-radius: 6px; }
-    #status.awake { background: #dafbe1; color: #1a7f37; font-weight: 600; }
-    #level { width: 100%; }
-    li { margin: 0.25rem 0; }
-    #log { font-family: ui-monospace, monospace; font-size: 0.85rem; list-style: none; padding: 0; }
-    #log .startup { color: #6e7781; }
-    #log .silence-model { color: #8250df; }
-    #log .wake-check { color: #0969da; }
-    #log .window { color: #1a7f37; }
-    #log .transcript { color: #bc4c00; }
-    #log .llm, #log .tts { color: #cf222e; }
-    #log .browser { color: #6e7781; font-style: italic; }
-    #transcripts .kiro { color: #0969da; }
+    :root {
+      --bg: #0d1117; --panel: #161b22; --raised: #21262d; --border: #30363d;
+      --text: #e6edf3; --muted: #8b949e; --faint: #6e7681;
+      --green: #3fb950; --red: #f85149; --blue: #58a6ff; --yellow: #d29922; --purple: #bc8cff; --pink: #f778ba; --orange: #ffa657;
+      --ring: rgba(63, 185, 80, 0.22);
+    }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; max-width: 1180px; margin: 0 auto; padding: 1.5rem 1rem 3rem; color: var(--text); background: var(--bg); }
+    h1 { margin: 0; font-size: 1.7rem; letter-spacing: 0.02em; }
+    h2 { display: flex; align-items: center; gap: 0.4rem; font-size: 0.95rem; margin: 0 0 0.7rem; color: var(--muted); font-weight: 600; }
+    kbd { font-family: ui-monospace, monospace; font-size: 0.75rem; padding: 0.05rem 0.4rem; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; background: var(--raised); color: var(--text); }
+
+    header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
+    .brand span { color: var(--muted); font-size: 0.85rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; justify-content: flex-end; max-width: 760px; }
+    .chip { font-size: 0.75rem; padding: 0.2rem 0.55rem; border-radius: 6px; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
+    .chip b { color: var(--text); font-weight: 600; }
+    .chip.off b { color: var(--red); }
+
+    .controls { display: flex; flex-direction: column; align-items: center; gap: 1rem; margin: 1.6rem 0 1.8rem; }
+    .mic { width: 96px; height: 96px; flex: none; border-radius: 50%; border: 2px solid var(--border); background: var(--raised); color: var(--muted);
+           display: grid; place-items: center; cursor: pointer; transition: box-shadow 0.08s linear, background 0.2s, color 0.2s, border-color 0.2s; }
+    .mic:hover { border-color: var(--green); color: var(--text); }
+    .mic.on { background: var(--green); border-color: var(--green); color: #fff; }
+    .mic.holding { background: var(--red); border-color: var(--red); --ring: rgba(248, 81, 73, 0.25); }
+    .mic.speaking { background: var(--blue); border-color: var(--blue); }
+    .mic:disabled { opacity: 0.4; cursor: default; }
+    .control-text { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; text-align: center; }
+    .notice { color: var(--yellow); font-size: 0.85rem; }
+    .status { padding: 0.4rem 0.9rem; border-radius: 999px; font-weight: 600; background: var(--raised); color: var(--muted); }
+    .status.awake { background: rgba(63, 185, 80, 0.15); color: var(--green); }
+    .status.holding { background: rgba(248, 81, 73, 0.15); color: var(--red); }
+    .status.thinking { background: rgba(210, 153, 34, 0.15); color: var(--yellow); }
+    .status.speaking { background: rgba(88, 166, 255, 0.15); color: var(--blue); }
+    .hint { display: flex; align-items: center; justify-content: center; gap: 0.35rem; flex-wrap: wrap; color: var(--muted); font-size: 0.85rem; }
+    .hint .sep { color: var(--faint); }
+
+    main { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; margin-bottom: 1rem; }
+    @media (max-width: 760px) { main { grid-template-columns: 1fr; } .chips { justify-content: flex-start; } }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 0.9rem; min-width: 0; }
+    .empty { color: var(--faint); font-size: 0.9rem; }
+
+    .chat { height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 0.55rem; padding-right: 0.2rem; }
+    .bubble { max-width: 80%; padding: 0.55rem 0.8rem; border-radius: 14px; line-height: 1.45; }
+    .bubble .who { display: block; font-size: 0.7rem; font-weight: 600; color: var(--muted); margin-bottom: 0.15rem; }
+    .bubble.you { align-self: flex-end; background: #1f3a5f; border-bottom-right-radius: 4px; }
+    .bubble.kiro { align-self: flex-start; background: var(--raised); border-bottom-left-radius: 4px; }
+    .bubble.instant { background: #3b2350; font-style: italic; }
+    .bubble.hearing { opacity: 0.55; font-style: italic; }
+    .dots i { display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+    .dots i:nth-child(2) { animation-delay: 0.2s; }
+    .dots i:nth-child(3) { animation-delay: 0.4s; }
+    @keyframes blink { 0%, 80%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
+
+    .tools { list-style: none; padding: 0; margin: 0; max-height: 380px; overflow-y: auto; }
+    .tools li { padding: 0.55rem 0.65rem; margin-bottom: 0.45rem; border-radius: 8px; background: var(--raised); font-size: 0.88rem; }
+    .tool-head { display: flex; justify-content: space-between; margin-bottom: 0.2rem; }
+    .tool-head b { color: var(--orange); font-family: ui-monospace, monospace; font-size: 0.82rem; }
+    .tools .at { color: var(--faint); font-size: 0.75rem; }
+    .tool-result { color: var(--muted); }
+
+    /* Debug log: same lines as before, colours adjusted for the dark background */
+    #log { font-family: ui-monospace, monospace; font-size: 0.82rem; list-style: none; padding: 0; margin: 0; max-height: 420px; overflow-y: auto; }
+    #log li { margin: 0.2rem 0; white-space: pre-wrap; }
+    #log .startup { color: var(--faint); }
+    #log .silence-model { color: var(--purple); }
+    #log .wake-check { color: var(--blue); }
+    #log .window { color: var(--green); }
+    #log .transcript { color: var(--orange); }
+    #log .turn { color: var(--yellow); }
+    #log .talk-key { color: #79c0ff; font-weight: 600; }
+    #log .agent, #log .tool { color: #ff7b72; }
+    #log .instant, #log .voice { color: var(--pink); }
+    #log .error { color: #fff; background: #da3633; }
+    #log .browser { color: var(--muted); font-style: italic; }
   </style>
 </head>
 <body>
-  <h1>kiro voice test</h1>
-  <button id="toggle">Start</button>
-  <p id="status">Stopped</p>
-  <label>Mic level <progress id="level" max="1" value="0"></progress></label>
-
-  <h2>Transcripts</h2>
-  <ul id="transcripts"></ul>
-
-  <h2>Debug log</h2>
-  <ul id="log"></ul>
-
-  <script src="app.js"></script>
+  <div id="root"></div>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
