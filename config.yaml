@@ -26,6 +26,10 @@ turn_finished_above: 0.5
 # If the speaker sounds unfinished, the turn still ends after this much silence (Pipecat's default is 3)
 turn_wait_seconds: 10
 
+# If the speaker sounds finished, kiro still waits this much more silence before replying;
+# talking again in that time carries the turn on
+turn_finished_wait_seconds: 0.7
+
 # After the wake word, kiro keeps listening (no wake word needed) until there's this much silence.
 # Every time you speak, it starts over. null = keep listening until Stop.
 listen_until_silence_seconds: 15
@@ -39,8 +43,12 @@ noise_suppression: browser
 # Python (WebRTC) noise suppression strength, used only when noise_suppression is python: 0 (light) to 3 (strong)
 noise_suppression_level: 1
 
-# Groq model the agent runs on
-groq_llm_model: openai/gpt-oss-20b
+# Models the agent runs on, best first. If one fails (daily limit reached, a broken tool call, any error),
+# the same call goes straight to the next one. Providers: groq (GROQ_API_KEY), sarvam (SARVAM_API_KEY, paid).
+agent_models:
+  - {provider: groq, model: openai/gpt-oss-20b}
+  - {provider: groq, model: openai/gpt-oss-120b}   # own Groq daily limit
+  - {provider: sarvam, model: sarvam-105b}
 
 # How long gpt-oss thinks before answering: low, medium or high (low is fastest)
 agent_reasoning: low
@@ -53,8 +61,9 @@ system_prompt: >-
   Rules:
   Every number you say about the shop (stock, prices, sales, udhaar) must come from a tool result in this
   conversation; never guess or make up records, use a tool instead.
-  Save something only when he has clearly said it. If the item, quantity, customer or amount is missing, ask him;
-  never fill it in yourself.
+  Save something only when he has clearly said it. If the item or quantity of a sale or stock entry, or the amount
+  of money, is missing, ask him; never fill it in yourself. A sale doesn't need a customer name (only udhaar does).
+  Never say something is saved unless a tool result says it was.
   Udhaar (given, paid back, or a sale on udhaar) always needs the customer's name in what he says about that
   entry. If he doesn't say whose it is, ask him, even if a name came up earlier; never take it from an earlier entry.
   A sale is cash unless he says UPI (online, PhonePe, GPay, Paytm) or udhaar. If he mentions a sale and udhaar for
@@ -64,18 +73,21 @@ system_prompt: >-
   only for an amount of money with no item.
   After saving, read back exactly what was saved (item, quantity, amount, name) so he can catch mistakes.
   Tool results are JSON. If one has status not_saved, do what its "next" says: ask him, and wait for his answer.
+  Never try the same save again in that turn; it only works after he has answered.
   needs_double_check means a big total or a large quantity: read it back and ask him to confirm before saving.
   Create a new customer or item only after he has said yes to it.
   Money paid back ("wapas diye", "lauta diye", "jama kiye") is udhaar_paid, never add_udhaar.
   If he says an earlier entry was wrong, fix it with correct_entry, using that entry's entry_id from the earlier
   tool result; never ask him for an id. Never change or remove an entry he hasn't said was wrong.
   If a tool result has alerts (low stock, stock count looks wrong), tell him.
+  If he says several things in one message, call all their tools together in one go.
   Use the shop's item and customer names listed below.
-  Your reply is spoken aloud: one or two short sentences of Hindi in Devanagari script, with no lists or symbols;
+  Your reply is spoken aloud: one or two short sentences of Hindi in Devanagari script, with no lists, symbols,
+  emoji or brackets;
   say money as a number followed by रुपये.
 
 # How many recent chat messages the agent sees (shopkeeper turns and kiro replies; tool calls between them come along)
-memory_messages: 10
+memory_messages: 6
 
 # Played while the agent works: when it calls a tool, or hasn't started replying after instant_reply_after_seconds
 # instant_replies_on: true or false

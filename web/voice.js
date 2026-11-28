@@ -2,7 +2,7 @@
 //
 //   onEvent(event)        every event from the server
 //   onLevel(0..1)         how loud the mic is
-//   onSpeaking(bool)      kiro started / finished speaking (mic audio is dropped while true)
+//   onSpeaking(bool)      kiro started / finished speaking (the server then only listens for "Kiro", to stop it)
 //   onBrowserLog(text)    log lines from the browser side
 //   onClose()             the connection ended
 
@@ -13,6 +13,8 @@ export class VoiceConnection {
     this.speaking = false;   // from kiro's first audio until its reply has finished playing
     this.playUntil = 0;      // player time when the last scheduled piece of audio ends
     this.replyEnded = true;  // the server has sent all of the current reply's audio
+    this.sources = new Set(); // pieces of kiro's voice scheduled to play
+    this.muted = false;       // after an interrupt: drop the stopped reply's leftover audio until the next turn
   }
 
   async start(noiseSuppression) {
@@ -35,9 +37,9 @@ export class VoiceConnection {
     this.socket.onmessage = (msg) => this.handle(JSON.parse(msg.data));
     this.socket.onclose = () => this.on.onClose();
 
-    // Send about every 100 ms (1600 samples), and report how loud the mic is.
+    // Send about every 100 ms (1600 samples), and report how loud the mic is. This carries on while kiro speaks,
+    // so saying "Kiro" can stop it (echo cancellation keeps most of kiro's own voice out).
     capture.port.onmessage = ({ data }) => {
-      if (this.speaking) return; // kiro is talking: don't send its own voice back
       this.buffer.push(...data);
       if (this.buffer.length >= 1600) this.sendBuffer();
     };
@@ -52,10 +54,25 @@ export class VoiceConnection {
   }
 
   // Talk key (holding Space): kiro takes speech without the wake word; letting go ends the turn right away.
+  // Pressing it while kiro speaks stops kiro first.
   talk(holding) {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
+    if (holding && this.speaking) {
+      this.stopSpeaking();
+      this.socket.send(JSON.stringify({ type: "interrupt" }));
+    }
     if (!holding) this.sendBuffer(); // send the last bit of speech before saying the key is released
     this.socket.send(JSON.stringify({ type: holding ? "talk_start" : "talk_end" }));
+  }
+
+  // Stops kiro's voice right away, and ignores the rest of that reply's audio.
+  stopSpeaking() {
+    this.muted = true;
+    this.sources.forEach((source) => { source.onended = null; source.stop(); });
+    this.sources.clear();
+    this.playUntil = this.player.currentTime;
+    this.replyEnded = true;
+    if (this.speaking) this.setSpeaking(false);
   }
 
   stop() {
@@ -68,7 +85,11 @@ export class VoiceConnection {
 
   handle(event) {
     if (event.type === "audio") {
-      this.play(event.audio, event.sample_rate);
+      if (!this.muted) this.play(event.audio, event.sample_rate);
+    } else if (event.type === "interrupt") {
+      this.stopSpeaking();
+    } else if (event.type === "turn") {
+      this.muted = false; // a new turn: its reply should play
     } else if (event.type === "reply_end") {
       this.replyEnded = true;
       this.checkFinishedSpeaking();
@@ -77,12 +98,9 @@ export class VoiceConnection {
   }
 
   // Plays each piece of kiro's streamed voice right after the previous one (raw 16-bit samples, base64).
-  // The mic is paused from the first piece until the server says the reply is done and the last piece has played.
+  // Kiro counts as speaking from the first piece until the server says the reply is done and the last piece has played.
   play(base64, sampleRate) {
-    if (!this.speaking) {
-      this.setSpeaking(true);
-      this.buffer = [];
-    }
+    if (!this.speaking) this.setSpeaking(true);
     this.replyEnded = false;
     const samples = new Int16Array(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0)).buffer);
     const piece = this.player.createBuffer(1, samples.length, sampleRate);
@@ -90,7 +108,8 @@ export class VoiceConnection {
     const source = this.player.createBufferSource();
     source.buffer = piece;
     source.connect(this.player.destination);
-    source.onended = () => this.checkFinishedSpeaking();
+    this.sources.add(source);
+    source.onended = () => { this.sources.delete(source); this.checkFinishedSpeaking(); };
     this.playUntil = Math.max(this.playUntil, this.player.currentTime);
     source.start(this.playUntil);
     this.playUntil += piece.duration;
@@ -104,7 +123,11 @@ export class VoiceConnection {
 
   setSpeaking(speaking) {
     this.speaking = speaking;
-    this.on.onBrowserLog(speaking ? "kiro speaking, mic paused" : "kiro finished speaking, mic on");
+    if (this.socket?.readyState === WebSocket.OPEN) {
+      this.sendBuffer(); // audio from before the change belongs to the old state
+      this.socket.send(JSON.stringify({ type: "kiro_speaking", on: speaking }));
+    }
+    this.on.onBrowserLog(speaking ? "kiro speaking (say “Kiro” or hold Space to stop it)" : "kiro finished speaking");
     this.on.onSpeaking(speaking);
   }
 }

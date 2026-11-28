@@ -6,8 +6,12 @@ Flow for each chunk of mic audio:
     - otherwise: check for the wake word; if found, transcribe it and open the window
   The window closes after listen_until_silence_seconds with no speech (any speech restarts that count).
   Each transcribed piece joins the current turn. The turn model then listens to the whole turn:
-    - sounds finished: the turn ends and its text goes to the agent
+    - sounds finished: after turn_finished_wait_seconds more silence the turn ends and its text goes to the agent
+      (if the speaker starts talking again in that time, the turn carries on instead)
     - sounds unfinished: wait for more speech; after turn_wait_seconds of silence the turn ends anyway
+
+While kiro is speaking (the page says so), each piece is only checked for the wake word: "Kiro" stops kiro
+(an "interrupt" event) and starts a new turn; anything else is ignored. Holding Space also stops kiro.
 
 Talk key (holding Space on the page): while it's held, every piece is transcribed without the wake word and
 the turn model is skipped. Letting go ends the current piece and the turn right away.
@@ -42,6 +46,7 @@ elif WAKE_MODE == "sarvam":
     from voice.stt_sarvam import speech_to_text as cloud_speech_to_text
 
 turn_detector = TurnDetector()  # loaded once, shared by every connection
+SOUNDS_FINISHED = "speaker sounds finished"
 
 
 class VoicePipeline:
@@ -54,7 +59,9 @@ class VoicePipeline:
         self.turn_audio = []          # pieces of speech in the current turn
         self.turn_texts = []          # their transcripts
         self.turn_ends_at = None      # when an unfinished-sounding turn ends anyway; None if not waiting
+        self.turn_end_reason = None   # why the turn will end when turn_ends_at comes
         self.holding = False          # talk key held
+        self.kiro_speaking = False    # kiro's reply is playing on the page: only listen for "Kiro"
         if WAKE_MODE == "local":
             warm_up()
 
@@ -94,6 +101,8 @@ class VoicePipeline:
         if self.detector.speaking != self.was_speaking:
             self.was_speaking = self.detector.speaking
             events.append(self.log("silence model", "voice detected" if self.was_speaking else "silence"))
+            if self.was_speaking and self.turn_end_reason == SOUNDS_FINISHED and not self.kiro_speaking:
+                events.append(self.log("turn", "you kept talking: the turn continues"))
 
         # Speech, a held talk key, or a turn still waiting for more all keep the window open.
         if self.detector.speaking or sentences or self.holding or self.turn_ends_at is not None:
@@ -109,8 +118,25 @@ class VoicePipeline:
 
         waiting_over = self.turn_ends_at is not None and self.audio_seconds >= self.turn_ends_at
         if waiting_over and not self.holding and not self.detector.speaking:
-            events += self.end_turn(f"no more speech for {settings['turn_wait_seconds']}s")
+            events += self.end_turn(self.turn_end_reason)
         return events
+
+    def set_kiro_speaking(self, speaking: bool) -> list[dict]:
+        if speaking:
+            self.kiro_speaking = True
+            return [self.log("interrupt", "kiro is speaking: say “Kiro” or hold Space to stop it")]
+        if not self.kiro_speaking:  # already stopped by an interrupt; the speaker may be mid-sentence, keep it
+            return []
+        self.kiro_speaking = False
+        self.detector.flush()  # drops a piece still being heard: most likely the tail of kiro's own voice
+        self.was_speaking = False
+        return [self.log("interrupt", "kiro finished speaking")]
+
+    def interrupt(self, reason: str) -> list[dict]:
+        """Stops kiro's reply: the page stops playing it and the server cancels the rest."""
+        self.kiro_speaking = False
+        return [{"type": "interrupt", "at": round(self.audio_seconds, 1), "reason": reason},
+                self.log("interrupt", f"kiro stopped: {reason}")]
 
     def talk_start(self) -> list[dict]:
         self.holding = True
@@ -128,6 +154,9 @@ class VoicePipeline:
         return events + self.end_turn("talk key released")
 
     def handle_sentence(self, sentence: np.ndarray) -> list[dict]:
+        if self.kiro_speaking:
+            return self.check_for_stop(sentence)
+
         if self.holding:
             return [self.log("talk key", "held, no wake word needed")] + self.transcribe(sentence)
 
@@ -151,6 +180,17 @@ class VoicePipeline:
             return events + [self.log("wake check", "no wake word, ignored")]
         return events + self.open_window(word) + self.transcribe(sentence)
 
+    def check_for_stop(self, sentence: np.ndarray) -> list[dict]:
+        """While kiro speaks: "Kiro" stops it, and what's said becomes the start of a new turn."""
+        start = time.time()
+        text = speech_to_text(to_wav(with_lead_in(sentence)))
+        events = [self.log("wake check", f"while kiro speaks, {settings['stt_provider']} heard “{text}” in {self.ms(start)} ms")]
+        word = find_wake_word(text)
+        if word is None:
+            return events + [self.log("wake check", "no “Kiro”, kiro keeps talking")]
+        return (events + self.interrupt(f"you said “{word}”") + self.open_window(word) + [self.transcript(text)]
+                + self.add_to_turn(sentence, text))
+
     def transcribe(self, sentence: np.ndarray) -> list[dict]:
         start = time.time()
         text = speech_to_text(to_wav(with_lead_in(sentence)))
@@ -165,19 +205,25 @@ class VoicePipeline:
             return [self.log("turn", "talk key held, the turn continues until it's released")]
         if only_wake_word(" ".join(self.turn_texts)):  # a sentence must follow the wake word
             self.turn_ends_at = self.audio_seconds + settings["turn_wait_seconds"]
+            self.turn_end_reason = f"no more speech for {settings['turn_wait_seconds']}s"
             return [self.log("turn", f"only the wake word so far, waiting up to {settings['turn_wait_seconds']}s for the sentence")]
         start = time.time()
         chance = turn_detector.finished_chance(np.concatenate(self.turn_audio))
         events = [self.log("turn", f"finished chance {chance:.2f} (took {self.ms(start)} ms)")]
         if chance > settings["turn_finished_above"]:
-            return events + self.end_turn("speaker sounds finished")
+            # Not sent yet: the speaker may already be talking again (this piece took a moment to transcribe).
+            wait = settings["turn_finished_wait_seconds"]
+            self.turn_ends_at = self.audio_seconds + wait
+            self.turn_end_reason = SOUNDS_FINISHED
+            return events + [self.log("turn", f"sounds finished: sending after {wait}s more silence")]
         self.turn_ends_at = self.audio_seconds + settings["turn_wait_seconds"]
+        self.turn_end_reason = f"no more speech for {settings['turn_wait_seconds']}s"
         return events + [self.log("turn", f"sounds unfinished, waiting up to {settings['turn_wait_seconds']}s for more")]
 
     def end_turn(self, reason: str) -> list[dict]:
         """Ends the turn and sends its full text on to the agent (unless only the wake word was said)."""
         text = " ".join(self.turn_texts)
-        self.turn_audio, self.turn_texts, self.turn_ends_at = [], [], None
+        self.turn_audio, self.turn_texts, self.turn_ends_at, self.turn_end_reason = [], [], None, None
         if only_wake_word(text):
             return [self.log("turn", f"turn ended ({reason}) with only the wake word, nothing sent")]
         return [self.log("turn", f"turn ended: {reason}"), {"type": "turn", "at": round(self.audio_seconds, 1), "text": text}]

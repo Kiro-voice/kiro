@@ -16,6 +16,7 @@ transformers==5.5.0
 # Agent
 langgraph==1.2.24
 langchain-groq==1.2.1
+langchain-openai==1.8.5  # calls Sarvam's chat model (OpenAI-style API), the last agent fallback
 
 # Shop database (SQLite locally; any SQLAlchemy URL for a cloud database)
 SQLAlchemy==2.1.9

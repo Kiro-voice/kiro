@@ -338,6 +338,18 @@ def today_start_utc() -> datetime:
     return midnight.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
 
+def today_sales() -> dict:
+    """Every sale today, one by one: time, item, quantity, total, how it was paid, udhaar, and who bought it."""
+    with Session() as session:
+        sales = session.scalars(select(Sale).where(Sale.created_at >= today_start_utc()).order_by(Sale.id)).all()
+        utc = ZoneInfo("UTC")
+        return {"status": "ok", "sales": [
+            {"entry_id": f"sale-{s.id}", "time": s.created_at.replace(tzinfo=utc).astimezone(SHOP_TIME).strftime("%H:%M"),
+             "item": s.item.name, "quantity": num(s.quantity), "unit": s.item.unit, "total": num(s.total),
+             "payment_mode": s.payment_mode, "udhaar_amount": num(s.udhaar_amount), "customer": s.customer_name}
+            for s in sales]}
+
+
 def today_summary() -> dict:
     with Session() as session:
         since = today_start_utc()
@@ -374,3 +386,43 @@ def shop_names() -> tuple[list[Item], list[str]]:
         items = session.scalars(select(Item).order_by(Item.id)).all()
         customers = list(session.scalars(select(Customer.name).order_by(Customer.id)))
         return items, customers
+
+
+# ---------- dashboard (for the page, not the agent) ----------
+
+def shop_time(created_at: datetime, with_date: bool = False) -> str:
+    local = created_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(SHOP_TIME)
+    return local.strftime("%d %b, %H:%M" if with_date else "%H:%M")
+
+
+def dashboard() -> dict:
+    """Everything the dashboard shows: today's totals, stock, today's sales, who owes udhaar, recent udhaar entries."""
+    with Session() as session:
+        since = today_start_utc()
+        items = session.scalars(select(Item).order_by(Item.name_en)).all()
+        sales = session.scalars(select(Sale).where(Sale.created_at >= since).order_by(Sale.id.desc())).all()
+        owing = session.scalars(select(Customer).where(Customer.udhaar_balance > 0)
+                                .order_by(Customer.udhaar_balance.desc())).all()
+        ledger = session.scalars(select(UdhaarEntry).order_by(UdhaarEntry.created_at.desc(), UdhaarEntry.id.desc())
+                                .limit(40)).all()
+        low = [i for i in items if i.stock < i.low_stock_limit]
+        paid = lambda mode: num(sum(s.total - s.udhaar_amount for s in sales if s.payment_mode == mode))
+        return {
+            "today": {"sales_total": num(sum(s.total for s in sales)), "sales_count": len(sales),
+                      "cash": paid("cash"), "upi": paid("upi"), "udhaar": num(sum(s.udhaar_amount for s in sales))},
+            "udhaar_pending": num(sum(c.udhaar_balance for c in owing)),
+            "customers_owing": len(owing),
+            "low_stock": [i.name for i in low],
+            "items": [{"name": i.name, "name_en": i.name_en, "unit": i.unit, "price": num(i.price),
+                       "stock": num(i.stock), "low_stock_limit": num(i.low_stock_limit),
+                       "low": i.stock < i.low_stock_limit} for i in items],
+            "sales": [{"id": f"sale-{s.id}", "time": shop_time(s.created_at), "item": s.item.name,
+                       "item_en": s.item.name_en, "quantity": num(s.quantity), "unit": s.item.unit,
+                       "total": num(s.total), "payment_mode": s.payment_mode, "udhaar_amount": num(s.udhaar_amount),
+                       "customer": s.customer_name} for s in sales],
+            "accounts": [{"name": c.name, "owes": num(c.udhaar_balance)} for c in owing],
+            "ledger": [{"id": f"udhaar-{e.id}", "time": shop_time(e.created_at, with_date=True),
+                        "customer": e.customer_name, "kind": e.kind, "amount": num(e.amount),
+                        "balance_after": num(e.balance_after), "sale": f"sale-{e.sale_id}" if e.sale_id else None}
+                       for e in ledger],
+        }

@@ -4,6 +4,8 @@ Names: use the shop's item and customer names from the prompt. Tools match small
 
 New customers and items need the shopkeeper's yes: add_customer / add_item only work for a name kiro asked about
 in an earlier turn of the conversation, never in the same turn the name first came up.
+more_to_save on the save tools tells the agent whether to keep going after a save (several items in one
+message) or to finish with a read-back made from the saved results.
 Double checks work the same way: a big sale total or a large quantity is saved only when the same entry is sent
 again in a later turn, after kiro has read it back.
 """
@@ -78,18 +80,20 @@ def needs_yes(kind: str, name: str) -> str:
 
 
 @tool
-def stock_in(item: str, quantity: float, config: RunnableConfig) -> str:
-    """Record new stock that came into the shop (a supplier delivery), e.g. "20 packet Parle-G aaye"."""
+def stock_in(item: str, quantity: float, more_to_save: bool, config: RunnableConfig) -> str:
+    """Record new stock that came into the shop (a supplier delivery), e.g. "20 packet Parle-G aaye".
+    Several items in one message: one call per item.
+    more_to_save: true if this message still has something else to save after this call, else false."""
     checked = double_checked("stock_in", item, quantity, None, config)
     result = records.stock_in(item, quantity, checked)
     return as_json(note_double_check("stock_in", item, quantity, None, note_unknown(result, config), config))
 
 
 @tool
-def record_sale(item: str, quantity: float, config: RunnableConfig,
+def record_sale(item: str, quantity: float, more_to_save: bool, config: RunnableConfig,
                 payment_mode: Literal["cash", "upi", "udhaar"] = "cash", udhaar_amount: float | None = None,
                 price_each: float | None = None, customer: str | None = None) -> str:
-    """Record a sale, including things given on udhaar. Examples:
+    """Record a sale, including things given on udhaar. Several items in one message: one call per item. Examples:
     "गुप्ता जी को 3 पैकेट मैगी उधार दिए" -> item मैगी, quantity 3, payment_mode udhaar, customer गुप्ता जी.
     "शर्मा जी को 2 अमूल बटर दिए, 100 उधार" -> item अमूल बटर, quantity 2, udhaar_amount 100, customer शर्मा जी.
     customer whenever a name is said for the sale.
@@ -97,24 +101,27 @@ def record_sale(item: str, quantity: float, config: RunnableConfig,
     Whole sale on udhaar: payment_mode udhaar. Only part of it on udhaar ("100 udhaar, baaki cash"): udhaar_amount
     in rupees, and payment_mode for the rest (cash unless he says UPI). Udhaar needs the customer's name.
     The udhaar goes into the customer's account automatically: never also call add_udhaar for a sale.
-    price_each only if he says a price different from the usual one."""
+    price_each only if he says a price different from the usual one.
+    more_to_save: true if this message still has something else to save after this call, else false."""
     checked = double_checked("record_sale", item, quantity, price_each, config)
     result = records.record_sale(item, quantity, payment_mode, udhaar_amount, price_each, customer, checked)
     return as_json(note_double_check("record_sale", item, quantity, price_each, note_unknown(result, config), config))
 
 
 @tool
-def add_udhaar(customer: str, amount: float, config: RunnableConfig) -> str:
+def add_udhaar(customer: str, amount: float, more_to_save: bool, config: RunnableConfig) -> str:
     """Record NEW udhaar (credit) GIVEN to a customer as money, in rupees, when he names no item:
     "शर्मा जी ने 500 रुपये उधार लिए". If he names an item ("3 पैकेट मैगी उधार दिए"), it is a sale: use record_sale,
     never this. Never for money paid back. amount must be a rupee amount he said; never guess it.
-    A customer name is required."""
+    A customer name is required.
+    more_to_save: true if this message still has something else to save after this call, else false."""
     return as_json(note_unknown(records.add_udhaar(customer, amount), config))
 
 
 @tool
-def udhaar_paid(customer: str, amount: float, config: RunnableConfig) -> str:
-    """Record a customer PAYING BACK udhaar, in rupees: "wapas de diye", "lauta diye", "jama kar diye", "chuka diye"."""
+def udhaar_paid(customer: str, amount: float, more_to_save: bool, config: RunnableConfig) -> str:
+    """Record a customer PAYING BACK udhaar, in rupees: "wapas de diye", "lauta diye", "jama kar diye", "chuka diye".
+    more_to_save: true if this message still has something else to save after this call, else false."""
     return as_json(note_unknown(records.udhaar_paid(customer, amount), config))
 
 
@@ -136,16 +143,18 @@ def add_item(name: str, name_en: str, unit: str, price: float, config: RunnableC
 
 
 @tool
-def update_price(item: str, new_price: float) -> str:
-    """Change an item's selling price per unit, in rupees, e.g. "Maggi ka daam 16 rupaye kar do"."""
+def update_price(item: str, new_price: float, more_to_save: bool) -> str:
+    """Change an item's selling price per unit, in rupees, e.g. "Maggi ka daam 16 rupaye kar do".
+    more_to_save: true if this message still has something else to save after this call, else false."""
     return as_json(records.update_price(item, new_price))
 
 
 @tool
-def correct_entry(entry_id: str, new_value: float) -> str:
+def correct_entry(entry_id: str, new_value: float, more_to_save: bool) -> str:
     """Fix a mistake in an entry saved earlier. entry_id comes from that earlier tool result (like sale-12,
     stock-5, udhaar-3); never ask the shopkeeper for it. new_value is the right quantity (sale, stock) or amount in
-    rupees (udhaar); 0 removes the entry."""
+    rupees (udhaar); 0 removes the entry.
+    more_to_save: true if this message still has something else to save after this call, else false."""
     return as_json(records.correct_entry(entry_id, new_value))
 
 
@@ -168,10 +177,16 @@ def udhaar_list(customer: str | None = None) -> str:
 
 
 @tool
+def today_sales() -> str:
+    """Every sale today, one by one: what was sold, to whom, how much, and how it was paid ("aaj kisko kya becha")."""
+    return as_json(records.today_sales())
+
+
+@tool
 def today_summary() -> str:
     """Today's summary: sales and their total, stock that came in, udhaar given and paid back, low-stock items."""
     return as_json(records.today_summary())
 
 
 TOOLS = [stock_in, record_sale, add_udhaar, udhaar_paid, add_customer, add_item, update_price, correct_entry,
-         check_stock, restock_list, udhaar_list, today_summary]
+         check_stock, restock_list, udhaar_list, today_sales, today_summary]

@@ -3,7 +3,8 @@
   - The agent (agent/graph.py) starts on the turn's text; Sarvam's streaming voice connects meanwhile.
   - If the agent asks for a tool, or hasn't started its reply after instant_reply_after_seconds,
     an instant reply plays ("ठीक है, देख रहे हैं"). Otherwise kiro just speaks the agent's reply.
-  - The reply text streams in; each finished sentence goes straight to Sarvam's voice.
+  - The reply text streams in; each finished sentence goes straight to Sarvam's voice. After a save, the read-back
+    comes whole from code (agent/readback.py) instead of the model.
   - After an instant reply, the real reply's text and audio are held back until the instant phrase has
     finished plus instant_reply_gap_seconds, so the two never overlap. (Its audio is still made right away.)
 
@@ -17,10 +18,10 @@ import re
 import time
 import uuid
 
-from langchain_core.messages import AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
 
 from agent import instant
-from agent.graph import graph
+from agent.graph import MAIN_MODEL, graph
 from voice.config import settings
 from voice.tts import SPEECH_SAMPLE_RATE
 from voice.tts_stream import speech_stream
@@ -44,6 +45,8 @@ class TurnReply:
         self.instant_given = False
         self.reply_started = False   # first sentence of the agent's reply sent to the voice
         self.first_audio = False
+        self.backup_logged = False    # the backup model answered (logged once per turn)
+        self.spoken = set()           # sentences already said this turn
         self.hold_until = 0.0         # the real reply waits until this time (set after an instant reply)
 
     async def run(self):
@@ -59,7 +62,13 @@ class TurnReply:
                         await self.log("tool", f"{chunk.name} returned “{chunk.content}”")
                         await self.events.put({"type": "tool", "at": self.at, "name": chunk.name, "result": chunk.content})
                         continue
-                    if chunk.tool_call_chunks:
+                    if not isinstance(chunk, AIMessageChunk):
+                        await self.log("agent", "saved; read-back made from the saved result (no second model call)")
+                    answered_by = chunk.response_metadata.get("model_name")
+                    if answered_by and answered_by != MAIN_MODEL and not self.backup_logged:
+                        self.backup_logged = True
+                        await self.log("agent", f"main model failed; backup model {answered_by} answered")
+                    if getattr(chunk, "tool_call_chunks", None):
                         names = [c["name"] for c in chunk.tool_call_chunks if c.get("name")]
                         if names:
                             await self.log("agent", f"asked for tool {', '.join(names)}")
@@ -86,15 +95,19 @@ class TurnReply:
                 stream_mode="messages",
             )
             async for chunk, _ in stream:
-                if isinstance(chunk, (AIMessageChunk, ToolMessage)):
+                if isinstance(chunk, (AIMessage, ToolMessage)):  # AIMessage (not a chunk): read-back made in code
                     await chunks.put(chunk)
         finally:
             await chunks.put(None)
 
     async def speak(self, speech, sentence: str):
         sentence = sentence.strip()
-        if not sentence:
+        if not any(c.isalnum() for c in sentence):  # e.g. only an emoji: nothing to say, and Sarvam would refuse it
             return
+        if sentence in self.spoken:  # the model repeated itself, or the backup model redid a failed reply
+            await self.log("agent", f"skipped a repeated sentence: “{sentence}”")
+            return
+        self.spoken.add(sentence)
         if not self.reply_started:
             self.reply_started = True
             await self.log("agent", "reply started")
