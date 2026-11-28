@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from sarvamai import SarvamAI
 
 load_dotenv()
-client = SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"])
+client = SarvamAI(api_subscription_key=os.environ.get("SARVAM_API_KEY", ""))  # no key: voice stays off (server.py)
 
 # Kiro's voice, shared with the streaming version (voice/tts_stream.py)
 MODEL = "bulbul:v4-flash"

@@ -1,0 +1,11 @@
+# Kept out of the image: secrets, local data, models (the image downloads its own), and clutter
+.env
+kiro.db
+models/
+data/
+test_files/
+.git/
+__pycache__/
+**/__pycache__/
+.DS_Store
+.vscode/

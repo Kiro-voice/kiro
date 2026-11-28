@@ -42,12 +42,13 @@ def chat_model(provider: str, name: str, retries: int):
     return llm.bind_tools(TOOLS)
 
 
-# The models from config, best first. Each one except the last gets no retries, so a failure moves straight on to
-# the next model with no wait.
-ranked = settings["agent_models"]
+# The models from config, best first, skipping any whose provider has no API key in .env. Each one except the last
+# gets no retries, so a failure moves straight on to the next model with no wait.
+KEYS = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY"}
+ranked = [m for m in settings["agent_models"] if os.environ.get(KEYS.get(m["provider"], ""))]
 models = [chat_model(m["provider"], m["model"], retries=0 if i < len(ranked) - 1 else 2) for i, m in enumerate(ranked)]
-model = models[0].with_fallbacks(models[1:]) if len(models) > 1 else models[0]
-MAIN_MODEL = ranked[0]["model"]
+model = (models[0].with_fallbacks(models[1:]) if len(models) > 1 else models[0]) if models else None
+MAIN_MODEL = ranked[0]["model"] if ranked else None
 
 
 def system_prompt() -> str:
@@ -96,6 +97,8 @@ def shrink(message: ToolMessage) -> ToolMessage:
 
 
 async def agent(state: MessagesState) -> dict:
+    if model is None:
+        raise RuntimeError("no agent model: add GROQ_API_KEY or SARVAM_API_KEY to .env")
     return {"messages": [await model.ainvoke([SystemMessage(system_prompt())] + recent(state["messages"]))]}
 
 

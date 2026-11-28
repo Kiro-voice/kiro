@@ -1,22 +1,53 @@
-"""Serves the test page and runs the voice pipeline on audio streamed from the browser.
+"""Serves the page and runs the voice pipeline on audio streamed from the browser.
 
 Run: uvicorn server:app --reload --reload-include config.yaml, then open http://localhost:8000
+     (or with Docker: docker compose up)
+
+Without the API keys or model files, the page and the dashboard still work; only voice is switched off,
+and the page says what's missing.
 """
 
 import asyncio
 import json
+import os
 import uuid
 from functools import partial
+from pathlib import Path
 
 import numpy as np
+from dotenv import load_dotenv
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+from agent.graph import ranked as agent_models
 from agent.reply import reply_to_turn
 from store import records
 from voice.config import settings
-from voice.pipeline import VoicePipeline
 from voice.tts import MODEL as TTS_MODEL, SPEAKER as TTS_SPEAKER
+
+load_dotenv()
+
+
+def voice_missing() -> list[str]:
+    """What voice needs but doesn't have: API keys in .env and model files."""
+    missing = []
+    if not os.environ.get("SARVAM_API_KEY"):
+        missing.append("SARVAM_API_KEY in .env (speech to text and kiro's voice)")
+    if "groq" in (settings["stt_provider"], settings["wake_word_mode"]) and not os.environ.get("GROQ_API_KEY"):
+        missing.append("GROQ_API_KEY in .env (speech to text set to Groq in config.yaml)")
+    if not agent_models:
+        missing.append("GROQ_API_KEY or SARVAM_API_KEY in .env (the agent's model)")
+    for path in ("models/silero_vad.onnx", f"models/indic-smart-turn/indic-smart-turn-{settings['turn_model']}.onnx"):
+        if not Path(path).exists():
+            missing.append(f"model file {path}")
+    return missing
+
+
+VOICE_MISSING = voice_missing()
+if not VOICE_MISSING:
+    from voice.pipeline import VoicePipeline  # loads the silence and turn models
+else:
+    print("voice is off, missing:", "; ".join(VOICE_MISSING))
 
 app = FastAPI()
 
@@ -37,12 +68,14 @@ def page_settings():
         "stt_provider": settings["stt_provider"],
         "wake_word_mode": settings["wake_word_mode"],
         "turn_model": settings["turn_model"],
-        "agent_model": settings["agent_models"][0]["model"],
-        "agent_models": [m["model"] for m in settings["agent_models"]],
+        "agent_model": (agent_models or settings["agent_models"])[0]["model"],
+        "agent_models": [m["model"] for m in (agent_models or settings["agent_models"])],
         "stt_model": "saaras:v4",
         "tts_model": f"{TTS_MODEL} · {TTS_SPEAKER}",
         "instant_replies_on": settings["instant_replies_on"],
         "interrupting_on": True,  # say "Kiro" or hold Space while kiro speaks
+        "voice_ready": not VOICE_MISSING,
+        "voice_missing": VOICE_MISSING,
     }
 
 
@@ -61,6 +94,10 @@ async def listen(ws: WebSocket):
     and {"type": "interrupt"} when Space is pressed while kiro speaks. An interrupt cancels the reply being made.
     """
     await ws.accept()
+    if VOICE_MISSING:
+        await ws.send_json({"type": "log", "at": 0, "stage": "error", "message": f"voice is off, missing: {'; '.join(VOICE_MISSING)}"})
+        await ws.close()
+        return
     pipeline = VoicePipeline()
     turns = asyncio.Queue()  # finished turns waiting for a reply
     conversation = str(uuid.uuid4())  # one chat history per connection; Stop and Start begins a new one
@@ -70,7 +107,7 @@ async def listen(ws: WebSocket):
         await ws.send_json(event)
     await ws.send_json(pipeline.log("startup", "interrupting kiro: on (say “Kiro” or hold Space while kiro speaks)"))
     await ws.send_json(pipeline.log("startup", f"instant replies: {'on' if settings['instant_replies_on'] else 'off'}"))
-    models = " → ".join(f"{m['provider']}/{m['model']}" for m in settings["agent_models"])
+    models = " → ".join(f"{m['provider']}/{m['model']}" for m in agent_models)
     await ws.send_json(pipeline.log("startup", f"agent models, in order: {models}"))
     try:
         while True:

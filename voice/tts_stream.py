@@ -19,7 +19,7 @@ from sarvamai import AsyncSarvamAI
 from voice.tts import LANGUAGE, MODEL, SPEAKER, SPEECH_SAMPLE_RATE
 
 load_dotenv()
-client = AsyncSarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"])
+client = AsyncSarvamAI(api_subscription_key=os.environ.get("SARVAM_API_KEY", ""))  # no key: voice stays off (server.py)
 
 
 class SpeechStream:

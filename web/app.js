@@ -158,9 +158,13 @@ function App() {
 
   const connection = useRef(null);
   const runningNow = useRef(false);
+  const voiceOffNow = useRef(false); // no API keys or model files on the server: the mic can't be used
   const lastAt = useRef(0); // stream time of the latest server event, for browser log lines
 
-  useEffect(() => { fetch("/settings").then((r) => r.json()).then(setSettings); }, []);
+  useEffect(() => {
+    fetch("/settings").then((r) => r.json()).then((s) => { voiceOffNow.current = !s.voice_ready; setSettings(s); });
+  }, []);
+  const voiceOff = settings && !settings.voice_ready;
   useEffect(() => {
     const onHash = () => setTab(location.hash === "#dashboard" ? "dashboard" : "assistant");
     window.addEventListener("hashchange", onHash);
@@ -184,7 +188,7 @@ function App() {
       e.preventDefault();
       if (e.repeat || held) return;
       if (!runningNow.current) {
-        setNotice("Turn the mic on first: click the mic button");
+        setNotice(voiceOffNow.current ? "Voice is off on this server (see above)" : "Turn the mic on first: click the mic button");
         clearTimeout(noticeTimer);
         noticeTimer = setTimeout(() => setNotice(""), 2500);
         return;
@@ -279,7 +283,8 @@ function App() {
   }
 
   const toggle = (e) => { e.currentTarget.blur(); running ? stop() : start(); };
-  const status = !running ? ["Mic off", "off"]
+  const status = voiceOff ? ["Voice is off", "off"]
+    : !running ? ["Mic off", "off"]
     : speaking ? ["Kiro is speaking", "speaking"]
     : holding ? ["Talking… let go of Space to send", "holding"]
     : thinking ? ["Kiro is thinking…", "thinking"]
@@ -297,7 +302,7 @@ function App() {
         <div class="header-right">
           <span class=${`pill ${status[1]}`}><span class="dot"></span>${status[0]}</span>
           ${tab === "dashboard" && html`
-            <button class=${`mini-mic ${running ? "on" : ""}`} disabled=${!settings} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}>
+            <button class=${`mini-mic ${running ? "on" : ""}`} disabled=${!settings || voiceOff} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}>
               <${running ? Mic : MicOff} size=${16} />
             </button>`}
         </div>
@@ -310,16 +315,17 @@ function App() {
               <button
                 class=${`mic ${running ? "on" : ""} ${holding ? "holding" : ""} ${speaking ? "speaking" : ""}`}
                 style=${running && !speaking ? { boxShadow: `0 0 0 ${6 + level * 26}px var(--ring)` } : {}}
-                disabled=${!settings} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}
+                disabled=${!settings || voiceOff} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}
               >
                 <${running ? Mic : MicOff} size=${34} strokeWidth=${1.8} />
               </button>
               <div class="mic-text">
                 <span class=${`status ${status[1]}`}>${status[0]}</span>
                 ${notice && html`<span class="notice">${notice}</span>`}
-                <span class="hint">${speaking
+                ${voiceOff && html`<span class="notice">Missing: ${settings.voice_missing.join(" · ")}. The dashboard still works.</span>`}
+                ${!voiceOff && html`<span class="hint">${speaking
                   ? html`Say “Kiro” or hold <kbd>Space</kbd> to stop kiro`
-                  : html`${running ? "Click the mic to stop" : "Click the mic to start"} · <${Keyboard} size=${13} /> Hold <kbd>Space</kbd> to talk without “Kiro”`}</span>
+                  : html`${running ? "Click the mic to stop" : "Click the mic to start"} · <${Keyboard} size=${13} /> Hold <kbd>Space</kbd> to talk without “Kiro”`}</span>`}
               </div>
             </section>
             <${Conversation} chat=${chat} hearing=${hearing} thinking=${thinking} />

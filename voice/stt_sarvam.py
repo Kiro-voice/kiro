@@ -8,7 +8,7 @@ from sarvamai import SarvamAI
 from store.records import shop_names
 
 load_dotenv()
-client = SarvamAI(api_subscription_key=os.environ["SARVAM_API_KEY"])
+client = SarvamAI(api_subscription_key=os.environ.get("SARVAM_API_KEY", ""))  # no key: voice stays off (server.py)
 
 
 def keyterms() -> list[str]:
