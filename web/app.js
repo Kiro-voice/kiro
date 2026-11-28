@@ -14,7 +14,8 @@ function App() {
   const [speaking, setSpeaking] = useState(false);
   const [holding, setHolding] = useState(false);       // Space held: talking without the wake word
   const [thinking, setThinking] = useState(false);     // a turn went to the agent, no reply yet
-  const [secondsLeft, setSecondsLeft] = useState(null); // listening window countdown; null when closed
+  const [awake, setAwake] = useState(false);           // listening window open (wake word heard)
+  const [secondsLeft, setSecondsLeft] = useState(null); // window countdown; null when the window has no time limit
   const [chat, setChat] = useState([]);                // {who: "you" | "kiro", text, instant, open}
   const [hearing, setHearing] = useState([]);          // transcripts of the turn still being spoken
   const [tools, setTools] = useState([]);              // tool calls, newest first
@@ -112,17 +113,18 @@ function App() {
         break;
       case "wake":
         chime();
-        setSecondsLeft(event.seconds);
+        setAwake(true);
+        setSecondsLeft(event.seconds); // null: open until Stop, no countdown
         break;
       case "log":
         addLog(event);
-        if (event.stage === "window" && event.message.startsWith("closed")) setSecondsLeft(null);
+        if (event.stage === "window" && event.message.startsWith("closed")) { setAwake(false); setSecondsLeft(null); }
         break;
     }
   }
 
   async function start() {
-    setChat([]); setHearing([]); setTools([]); setLogs([]); setSecondsLeft(null); setThinking(false);
+    setChat([]); setHearing([]); setTools([]); setLogs([]); setAwake(false); setSecondsLeft(null); setThinking(false);
     connection.current = new VoiceConnection({
       onEvent: handle,
       onLevel: setLevel,
@@ -140,14 +142,14 @@ function App() {
     connection.current = null;
     runningNow.current = false;
     speakingNow.current = false;
-    setRunning(false); setSpeaking(false); setHolding(false); setThinking(false); setSecondsLeft(null); setLevel(0);
+    setRunning(false); setSpeaking(false); setHolding(false); setThinking(false); setAwake(false); setSecondsLeft(null); setLevel(0);
   }
 
   const status = !running ? ["Mic off", "off"]
     : speaking ? ["Kiro is speaking", "speaking"]
     : holding ? ["Talking… let go of Space to send", "holding"]
     : thinking ? ["Kiro is thinking…", "thinking"]
-    : secondsLeft !== null ? [`Listening, ${secondsLeft}s left`, "awake"]
+    : awake ? [secondsLeft !== null ? `Listening, ${secondsLeft}s left` : "Listening, just talk", "awake"]
     : ["Say “Kiro” or hold Space", "idle"];
 
   return html`

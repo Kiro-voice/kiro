@@ -27,6 +27,19 @@ def find_wake_word(text: str) -> str | None:
     return None
 
 
+def only_wake_word(text: str) -> bool:
+    """True if nothing but the wake word was said ("कीरो", "Kiro, kiro"): the sentence hasn't started yet."""
+    words = [w for w in (w.strip(".,!?।\"'") for w in text.lower().split()) if w]
+    while words:
+        if words[0] in settings["wake_words"]:
+            words = words[1:]
+        elif "".join(words[:2]) in settings["wake_words"]:
+            words = words[2:]
+        else:
+            break
+    return not words
+
+
 def transcribe_locally(samples: np.ndarray) -> str:
     """Rough transcript of the first few seconds, using Whisper on this Mac's GPU."""
     head = samples[: int(settings["wake_check_seconds"] * SAMPLE_RATE)]
