@@ -1,21 +1,32 @@
-"""Noise suppression with WebRTC (the same code Chrome uses), run in Python."""
+"""Streaming GTCRN noise reduction for one mic connection (16 kHz mono)."""
 
 import numpy as np
-from pywebrtc_audio import AudioProcessor
+import sherpa_onnx
 
 from voice.audio import SAMPLE_RATE
-from voice.config import settings
+
+MODEL_PATH = "models/gtcrn/gtcrn_simple.onnx"
 
 
 class Denoiser:
     def __init__(self):
-        self.processor = AudioProcessor(
-            sample_rate=SAMPLE_RATE,
-            noise_suppression=True,
-            ns_level=settings["noise_suppression_level"],
-            high_pass_filter=True,   # removes low hum and fan rumble
-            auto_gain_control=True,  # evens out loud and quiet speech
+        config = sherpa_onnx.OnlineSpeechDenoiserConfig(
+            model=sherpa_onnx.OfflineSpeechDenoiserModelConfig(
+                gtcrn=sherpa_onnx.OfflineSpeechDenoiserGtcrnModelConfig(model=MODEL_PATH),
+                num_threads=1, provider="cpu", debug=False,
+            )
         )
+        self.processor = sherpa_onnx.OnlineSpeechDenoiser(config)
 
     def clean(self, samples: np.ndarray) -> np.ndarray:
-        return self.processor.process(samples)
+        return np.asarray(self.processor(samples, SAMPLE_RATE).samples, dtype=np.float32)
+
+    def flush(self) -> np.ndarray:
+        """Return the buffered tail, then start fresh for the next utterance."""
+        tail = np.asarray(self.processor.flush().samples, dtype=np.float32)
+        self.reset()
+        return tail
+
+    def reset(self):
+        """Discard buffered audio, for example the tail of Kiro's own voice."""
+        self.processor.reset()

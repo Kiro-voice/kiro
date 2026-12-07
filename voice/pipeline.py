@@ -51,7 +51,7 @@ SOUNDS_FINISHED = "speaker sounds finished"
 
 class VoicePipeline:
     def __init__(self):
-        self.denoiser = Denoiser() if settings["noise_suppression"] == "python" else None
+        self.denoiser = Denoiser() if settings["noise_suppression"] == "gtcrn" else None
         self.detector = SpeechDetector()
         self.audio_seconds = 0.0    # how much audio we've heard; used as the clock
         self.window_ends_at = None  # None means the window is closed
@@ -86,8 +86,8 @@ class VoicePipeline:
 
     @staticmethod
     def noise_suppression_label() -> str:
-        if settings["noise_suppression"] == "python":
-            return f"python (WebRTC, level {settings['noise_suppression_level']})"
+        if settings["noise_suppression"] == "gtcrn":
+            return "GTCRN (streaming, CPU)"
         return "browser"
 
     def feed(self, samples: np.ndarray) -> list[dict]:
@@ -129,6 +129,8 @@ class VoicePipeline:
             return []
         self.kiro_speaking = False
         self.detector.flush()  # drops a piece still being heard: most likely the tail of kiro's own voice
+        if self.denoiser:
+            self.denoiser.reset()
         self.was_speaking = False
         return [self.log("interrupt", "kiro finished speaking")]
 
@@ -144,7 +146,9 @@ class VoicePipeline:
 
     def talk_end(self) -> list[dict]:
         events = [self.log("talk key", "released")]
-        for sentence in self.detector.flush():  # the piece being spoken right now, without waiting for silence
+        sentences = self.detector.feed(self.denoiser.flush()) if self.denoiser else []
+        sentences.extend(self.detector.flush())  # include the piece still being spoken, without waiting for silence
+        for sentence in sentences:
             events.append(self.log("silence model", f"piece of speech ended by the talk key, {len(sentence) / SAMPLE_RATE:.1f}s"))
             events += self.handle_sentence(sentence)
         self.holding = False

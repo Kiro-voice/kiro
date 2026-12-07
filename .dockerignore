@@ -2,7 +2,6 @@
 .env
 kiro.db
 models/
-data/
 test_files/
 .git/
 __pycache__/

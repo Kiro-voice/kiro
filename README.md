@@ -13,7 +13,7 @@ today's sales and pending udhaar, updated live.
 
 ## What we built
 
-**How one sentence flows:** mic → silence detector → Sarvam transcript → wake word "Kiro" → turn detector →
+**How one sentence flows:** mic → GTCRN noise reduction → silence detector → Sarvam transcript → wake word "Kiro" → turn detector →
 agent (tools + database) → spoken reply, streamed → dashboard updates
 
 ### Speech to text
@@ -26,10 +26,15 @@ agent (tools + database) → spoken reply, streamed → dashboard updates
 
 ### Always listening, but only to speech
 - **The mic stays on all day**, like ChatGPT voice. A silence detector (Silero VAD, on the CPU, which beat the Mac's
-  GPU) cuts out silence and sends only speech, so silence and background noise never cost Sarvam credits.
-- **Noise suppression:** we built our own in Python (WebRTC noise suppression, high-pass filter, automatic volume)
-  and checked it doesn't hurt accuracy. The browser's version is the other option; it's one setting in `config.yaml`.
-  Echo cancellation is always on.
+  GPU) cuts out silence and sends detected speech. Background voices can still be detected as speech.
+- **Noise reduction:** GTCRN runs on the CPU before speech detection, with its streaming state kept per mic
+  connection. Releasing Space flushes its buffered audio before ending the turn. Browser noise suppression and
+  automatic gain are off in this mode; browser echo cancellation stays on. To use browser noise reduction
+  instead, set `noise_suppression: browser` in `config.yaml`.
+- GTCRN uses `models/gtcrn/gtcrn_simple.onnx`, downloaded by Docker. For a non-Docker setup, download it from
+  [the sherpa-onnx release](https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx).
+  A missing model disables voice and is reported on the page. Listening tests checked noise cleanup; improved
+  transcription accuracy under noise still needs verification.
 
 ### Wake word "Kiro"
 - **Tried:** local and Groq Whisper (inconsistent). **The reliable answer: look for the word in Sarvam's transcript.**

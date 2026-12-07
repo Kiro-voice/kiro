@@ -23,6 +23,7 @@ from agent.graph import ranked as agent_models
 from agent.reply import reply_to_turn
 from store import records
 from voice.config import settings
+from voice.denoise import MODEL_PATH as GTCRN_MODEL_PATH
 from voice.tts import MODEL as TTS_MODEL, SPEAKER as TTS_SPEAKER
 
 load_dotenv()
@@ -40,6 +41,8 @@ def voice_missing() -> list[str]:
     for path in ("models/silero_vad.onnx", f"models/indic-smart-turn/indic-smart-turn-{settings['turn_model']}.onnx"):
         if not Path(path).exists():
             missing.append(f"model file {path}")
+    if settings["noise_suppression"] == "gtcrn" and not Path(GTCRN_MODEL_PATH).is_file():
+        missing.append(f"model file {GTCRN_MODEL_PATH}")
     return missing
 
 

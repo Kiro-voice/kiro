@@ -18,7 +18,7 @@ export class VoiceConnection {
   }
 
   async start(noiseSuppression) {
-    const browserCleans = noiseSuppression === "browser"; // otherwise Python does it
+    const browserCleans = noiseSuppression === "browser"; // otherwise server-side GTCRN does it
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,

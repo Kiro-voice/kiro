@@ -5,7 +5,6 @@ python-dotenv==1.1.0
 PyYAML==6.0.2
 numpy==2.4.1
 sherpa-onnx==2.0.3
-pywebrtc-audio==0.2.0
 fastapi==0.165.0
 uvicorn[standard]==0.54.0
 
@@ -25,6 +24,7 @@ SQLAlchemy==2.1.9
 mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
 
 # Models (not installed by pip, kept in models/):
+#   models/gtcrn/gtcrn_simple.onnx from https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx
 #   models/silero_vad.onnx  from https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 #   models/indic-smart-turn/indic-smart-turn-<turn_model>.onnx  from https://huggingface.co/adimyth/indic-smart-turn
 #     e.g. curl -L -o models/indic-smart-turn/indic-smart-turn-base-fp32.onnx \

@@ -37,11 +37,9 @@ listen_until_silence_seconds: 15
 local_whisper_model: mlx-community/whisper-small-mlx
 groq_model: whisper-large-v3-turbo
 
-# Who cleans the mic audio (noise suppression + automatic volume): browser or python
-noise_suppression: browser
-
-# Python (WebRTC) noise suppression strength, used only when noise_suppression is python: 0 (light) to 3 (strong)
-noise_suppression_level: 1
+# Noise reduction: gtcrn (streaming model on the server) or browser
+# Browser echo cancellation stays on with either option.
+noise_suppression: gtcrn
 
 # Models the agent runs on, best first. If one fails (daily limit reached, a broken tool call, any error),
 # the same call goes straight to the next one. Providers: groq (GROQ_API_KEY), sarvam (SARVAM_API_KEY, paid).
