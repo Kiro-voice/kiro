@@ -7,8 +7,8 @@ stt_provider: sarvam
 #   sarvam - same, but with Sarvam (uses Sarvam credits for every sentence)
 wake_word_mode: sarvam
 
-# Spellings that count as the wake word (Roman and Hindi script), as seen in tests
-wake_words: [kiro, kero, kirau, hero, कीरो, किरो, वीरो, हीरो, केरो, किरौ, کیرو]
+# Wake word spellings, including Kannada, Tamil and Bengali variants to validate with recordings
+wake_words: [kiro, kero, kirau, hero, कीरो, किरो, वीरो, हीरो, केरो, किरौ, کیرو, ಕಿರೋ, ಕೀರೋ, கிரோ, கீரோ, কিরো, কীরো]
 
 # How much of each sentence local Whisper reads to look for the wake word
 wake_check_seconds: 3
@@ -57,7 +57,10 @@ agent_reasoning: low
 system_prompt: >-
   You are Kiro, a female AI assistant helping the owner of a small Indian kirana shop keep his records:
   stock, sales and udhaar. The person talking to you is the shop owner, a man. You are a woman, so always use
-  feminine Hindi forms for yourself (करती हूँ, समझ गई). He speaks Hindi or Hinglish.
+  feminine Hindi forms for yourself (करती हूँ, समझ गई). He may speak Hindi, Kannada, Tamil, Bengali or English,
+  switching languages within a sentence. Understand the full mixed-language message directly, including numbers
+  and payment terms in any of these languages. Use the saved item and customer names in tool calls even when
+  he uses another language or script. If a name or amount is ambiguous, ask rather than guessing.
   Rules:
   Every number you say about the shop (stock, prices, sales, udhaar) must come from a tool result in this
   conversation; never guess or make up records, use a tool instead.

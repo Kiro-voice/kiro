@@ -69,6 +69,22 @@ the udhaar history. It updates on its own after every save.
 
 ## Setup
 
+### Mixed-language input
+
+Sarvam STT uses `language_code="unknown"` and `mode="codemix"`: Indic words stay in native script and English
+words stay in Latin script. The agent accepts Hindi, Kannada, Tamil, Bengali and English, including language
+changes within a sentence. Spoken replies and saved display names remain in Hindi for now.
+
+`store/aliases.py` lists English, Kannada, Tamil and Bengali names for the 20 demo items and 5 customers.
+Aliases resolve to existing records without creating duplicates. New shop-specific names need their own aliases;
+unknown or equally matching names require clarification. These aliases are not automatic translation.
+
+Run matching and database checks with `python -m unittest discover -s tests -v` after installing dependencies.
+Real mixed-language recordings still need validation for transcription and agent tool-call accuracy, especially
+amounts, customer names and language changes. The nine-recording benchmark above describes the earlier Hindi setup.
+
+### Run locally
+
 You need [Docker](https://www.docker.com/products/docker-desktop/).
 
 1. Get the code:
