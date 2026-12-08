@@ -27,6 +27,7 @@ const STEPS = [
   { key: "stt", title: "Speech to text", color: "var(--orange)", icon: FileText, tech: (s) => `Sarvam ${s.stt_model}` },
   { key: "wake", title: "Wake word", color: "var(--blue)", icon: Ear, tech: () => "“Kiro” in the transcript" },
   { key: "turn", title: "Turn detector", color: "var(--yellow)", icon: Hourglass, tech: (s) => `indic-smart-turn ${s.turn_model}` },
+  { key: "router", title: "Request routing", color: "var(--purple)", icon: Users, tech: (s) => s.router_model },
   { key: "agent", title: "Kiro agent", color: "var(--pink)", icon: Bot, tech: (s) => s.agent_models.map(short).join(" → ") },
   { key: "voice", title: "Reply", color: "var(--green)", icon: Volume2, tech: (s) => `Sarvam ${s.tts_model}` },
 ];
@@ -39,6 +40,7 @@ const freshPipeline = () => ({
   stt: { state: "idle", detail: "Each piece of speech is transcribed" },
   wake: { state: "idle", detail: "Say “Kiro”, or hold Space" },
   turn: { state: "idle", detail: "Decides when you've finished" },
+  router: { state: "idle", detail: "Chooses the specialists needed for your request" },
   agent: { state: "idle", detail: "Understands the sentence and calls tools" },
   voice: { state: "idle", detail: "Speaks kiro's answer" },
   tools: [], backup: null, readback: false, chance: null,
@@ -60,10 +62,19 @@ function step(p, event) {
       meta: event.elapsed_ms !== undefined ? ms(event.elapsed_ms) : undefined });
     return event.stage === "turn" ? { ...next, chance: result.probability ?? null } : next;
   }
+  if (event.type === "transaction") return { ...p,
+    router: { state: "done", model: "Python", detail: "Confirmation / undo: no model call" },
+    agent: { state: "done", model: "Python", detail: event.result.status },
+    tools: [...p.tools, { name: "transaction", result: event.result }] };
   if (event.type === "model") return set("agent", { model: event.model });
+  if (event.type === "route") return set("router", { state: "done", model: event.model,
+    detail: event.uncertain ? "Unclear request: clarification needed" : event.specialists.join(" → "), meta: ms(event.elapsed_ms) });
+  if (event.type === "specialist") return set("agent", { state: "active", model: event.model,
+    detail: `${event.name}: ${event.tools.join(", ") || "no tools"}` });
   if (event.type === "transcript") return set("stt", { state: "done", detail: `“${event.text}”` });
   if (event.type === "turn") {
-    return { ...p, turn: { ...p.turn, state: "done" }, agent: { state: "active", detail: "Thinking…" },
+    return { ...p, turn: { ...p.turn, state: "done" }, router: { state: "active", detail: "Choosing specialists…" },
+      agent: { state: "idle", detail: "Waiting for routing" },
       voice: { state: "idle", detail: "Speaks kiro's answer" }, tools: [], backup: null, readback: false };
   }
   if (event.type === "tool") {
@@ -275,8 +286,24 @@ function App() {
         setThinking(false);
         setChat((c) => c.map((m) => (m.who === "kiro" && m.open ? { ...m, open: false, stopped: true } : m)));
         break;
+      case "transaction":
+        if (["saved", "undone"].includes(event.result.status)) setDbVersion((v) => v + 1);
+        addLog({ at: event.at, stage: "transaction", message: `${event.result.status}: ${event.result.question || "ledger updated atomically"}` });
+        break;
       case "tool":
         if (event.result.includes('"status": "saved"')) setDbVersion((v) => v + 1);
+        break;
+      case "route":
+        addLog({ at: event.at, stage: "router", message: `${event.model}: ${event.specialists.join(", ")} (${event.elapsed_ms} ms), primary=${event.primary || "unknown"}; ${Object.entries(event.probabilities).map(([name, probability]) => `${name}=${probability.toFixed(2)}`).join(", ")}` });
+        break;
+      case "specialist":
+        addLog({ at: event.at, stage: "agent", message: `${event.name}: ${event.tools.join(", ") || "no tools"}` });
+        break;
+      case "usage":
+        addLog({ at: event.at, stage: "usage", message: `${event.model}: ${event.input_tokens} input, ${event.output_tokens} output tokens` });
+        break;
+      case "validation":
+        addLog({ at: event.at, stage: "validation", message: `${event.tool}: ${event.direction}, ${event.probability.toFixed(2)}, ${event.accepted ? "allowed" : "blocked"}` });
         break;
       case "wake":
         chime();
@@ -285,6 +312,7 @@ function App() {
       case "log":
         addLog(event);
         if (event.stage === "window" && event.message.startsWith("closed")) setAwake(false);
+        if (event.stage === "window" && event.message.startsWith("open after")) setAwake(true);
         break;
     }
   }
@@ -489,6 +517,7 @@ function Levels({ level }) {
 }
 
 const TOOL_NAMES = {
+  record_bill: "Record bill", record_delivery: "Receive stock", transaction: "Confirmation / undo",
   stock_in: "Stock in", record_sale: "Record sale", add_udhaar: "Add udhaar", udhaar_paid: "Udhaar paid back",
   add_customer: "New customer", add_item: "New item", update_price: "Change price", correct_entry: "Fix an entry",
   check_stock: "Check stock", restock_list: "Restock list", udhaar_list: "Udhaar list", today_sales: "Today's sales",
@@ -501,14 +530,22 @@ function facts(r) {
   if (!r) return [];
   const out = [];
   const add = (text, kind) => text !== null && text !== undefined && text !== "" && out.push([String(text), kind]);
+  if (r.status === "pending_confirmation") {
+    add("Awaiting your confirmation", "warn"); add(r.question);
+    (r.risks || []).forEach((risk) => add(risk, "warn"));
+    return out;
+  }
   if (r.status === "not_saved" || r.status === "not_found") {
-    add(r.reason, "warn");
+    add(r.question || r.reason, "warn");
     (r.why || []).forEach((w) => add(w.replaceAll("_", " "), "warn"));
     add(r.name || r.item);
     if (r.total !== undefined) add(rupees(r.total));
     return out;
   }
+  if (r.question) add(r.question);
   switch (r.type) {
+    case "bill": case "delivery": add(r.summary); add(`${r.entries.length} entries`); break;
+    case "confirmation": add(`${r.entries.length} confirmed transactions`); break;
     case "sale":
       add(`${r.item} × ${r.quantity} ${r.unit}`); add(rupees(r.total));
       add(r.udhaar_amount ? (r.paid_now ? `${rupees(r.udhaar_amount)} udhaar + ${PAY[r.payment_mode]}` : "udhaar") : PAY[r.payment_mode]);
@@ -541,7 +578,7 @@ function ToolCard({ call }) {
   const [open, setOpen] = useState(false);
   const r = call.result;
   const status = r ? r.status || "ok" : "pending";
-  const label = { saved: "saved", ok: "looked up", not_saved: "not saved", not_found: "not found", pending: "calling" }[status] || status;
+  const label = { pending_confirmation: "needs confirmation", undone: "undone", deferred: "deferred", saved: "saved", ok: "looked up", not_saved: "not saved", not_found: "not found", pending: "calling" }[status] || status;
   const Icon = status === "pending" ? LoaderCircle : status === "saved" || status === "ok" ? CircleCheck : CircleAlert;
   return html`
     <${motion.div} className="tool" layout initial=${{ opacity: 0, y: 8, scale: 0.98 }} animate=${{ opacity: 1, y: 0, scale: 1 }} exit=${{ opacity: 0 }}

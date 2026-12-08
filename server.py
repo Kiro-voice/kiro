@@ -85,6 +85,7 @@ def page_settings():
         "turn_finished_above": settings["turn_finished_above"],
         "agent_model": (agent_models or settings["agent_models"])[0]["model"],
         "agent_models": [m["model"] for m in (agent_models or settings["agent_models"])],
+        "router_model": settings["router_model"],
         "stt_model": "saaras:v4",
         "tts_model": f"{TTS_MODEL} · {TTS_SPEAKER}",
         "instant_replies_on": settings["instant_replies_on"],
@@ -129,7 +130,11 @@ async def listen(ws: WebSocket):
         return
     pipeline = VoicePipeline(capture_audio=ws.query_params.get("capture_audio") == "1")
     turns = asyncio.Queue()  # finished turns waiting for a reply
-    conversation = str(uuid.uuid4())  # one chat history per connection; Stop and Start begins a new one
+    try:
+        conversation = str(uuid.UUID(ws.query_params.get("conversation", str(uuid.uuid4()))))
+    except ValueError:
+        await ws.close(code=1008, reason="Invalid conversation ID")
+        return
     replying = {"task": None}  # the reply being made right now, so an interrupt can cancel it
     answering = asyncio.create_task(answer_turns(ws, turns, conversation, replying))
     for event in pipeline.startup_events():

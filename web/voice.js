@@ -37,7 +37,9 @@ export class VoiceConnection {
     capture.connect(mute); mute.connect(this.mic.destination);
 
     const protocol = location.protocol === "https:" ? "wss" : "ws";
-    this.socket = new WebSocket(`${protocol}://${location.host}/listen?capture_audio=${captureAudio ? 1 : 0}`);
+    const conversation = sessionStorage.getItem("kiro_conversation") || crypto.randomUUID();
+    sessionStorage.setItem("kiro_conversation", conversation);
+    this.socket = new WebSocket(`${protocol}://${location.host}/listen?capture_audio=${captureAudio ? 1 : 0}&conversation=${conversation}`);
     this.socket.onmessage = (msg) => this.handle(JSON.parse(msg.data));
     this.socket.onclose = () => this.on.onClose();
 

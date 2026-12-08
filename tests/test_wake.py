@@ -26,6 +26,17 @@ class WakeWordTests(unittest.TestCase):
                 self.assertFalse(only_wake_word(text))
 
     def test_greetings_without_wake_word_and_incidental_mentions_are_ignored(self):
-        for text in ('hi', 'hey hi', 'Hi show sales', 'Sharma told Kiro about it', 'Hi Sharma Kiro', ''):
+        for text in ('hi', 'hey hi', 'Hi show sales', ''):
             with self.subTest(text=text):
                 self.assertIsNone(find_wake_word(text))
+
+
+class WakeWordAnywhereTests(unittest.TestCase):
+    def test_wake_word_later_in_the_sentence_opens_listening(self):
+        for text, expected in [('अच्छा कीरो, ये बताना', 'कीरो'), ('acha kiro ye batana', 'kiro'), ('आज का हिसाब बताओ कीरो', 'कीरो')]:
+            with self.subTest(text=text):
+                self.assertEqual(find_wake_word(text), expected)
+
+    def test_filler_and_wake_word_alone_wait_for_the_request(self):
+        self.assertTrue(only_wake_word('अच्छा कीरो'))
+        self.assertFalse(only_wake_word('अच्छा कीरो ये बताना'))

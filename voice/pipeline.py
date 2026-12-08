@@ -5,6 +5,7 @@ Flow for each chunk of mic audio:
     - inside the listening window: transcribe it
     - otherwise: check for the wake word; if found, transcribe it and open the window
   The window closes after listen_until_silence_seconds with no speech (any speech restarts that count).
+  It also opens when kiro finishes a reply, so the owner can answer without the wake word.
   Each transcribed piece joins the current turn. The turn model then listens to the whole turn:
     - sounds finished: after turn_finished_wait_seconds more silence the turn ends and its text goes to the agent
       (if the speaker starts talking again in that time, the turn carries on instead)
@@ -151,7 +152,12 @@ class VoicePipeline:
             self.denoiser.reset()
         self.inspection.reset_pending()
         self.was_speaking = False
-        return [self.log("interrupt", "kiro finished speaking")]
+        # The owner may need a moment to answer: listen without the wake word, counting silence from now,
+        # not from before kiro's reply (which used up the count while kiro was thinking and speaking).
+        self.window_ends_at = math.inf
+        self.keep_window_open()
+        return [self.log("interrupt", "kiro finished speaking"),
+                self.log("window", f"open after kiro's reply, {self.window_label()}")]
 
     def interrupt(self, reason: str) -> list[dict]:
         """Stops kiro's reply: the page stops playing it and the server cancels the rest."""

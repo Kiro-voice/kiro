@@ -18,10 +18,12 @@ import re
 import time
 import uuid
 
-from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from agent import instant
-from agent.graph import MAIN_MODEL, graph
+from agent import trace
+from store import transactions
+from agent.graph import graph
 from voice.config import settings
 from voice.tts import SPEECH_SAMPLE_RATE
 from voice.tts_stream import speech_stream
@@ -41,12 +43,11 @@ async def reply_to_turn(text: str, at: float, conversation: str):
 class TurnReply:
     def __init__(self, text: str, at: float, conversation: str, events: asyncio.Queue):
         self.text, self.at, self.conversation, self.events = text, at, conversation, events
+        self.turn_id = str(uuid.uuid4())
         self.start = time.time()
         self.instant_given = False
         self.reply_started = False   # first sentence of the agent's reply sent to the voice
         self.first_audio = False
-        self.backup_logged = False    # the backup model answered (logged once per turn)
-        self.answered_model = None
         self.spoken = set()           # sentences already said this turn
         self.hold_until = 0.0         # the real reply waits until this time (set after an instant reply)
 
@@ -61,22 +62,9 @@ class TurnReply:
                 while (chunk := await chunks.get()) is not None:
                     if isinstance(chunk, ToolMessage):
                         await self.log("tool", f"{chunk.name} returned “{chunk.content}”")
-                        await self.events.put({"type": "tool", "at": self.at, "name": chunk.name, "result": chunk.content})
+                        await self.events.put({"type": "tool", "at": self.at, "name": chunk.name,
+                            "result": chunk.content, **chunk.additional_kwargs})
                         continue
-                    if not isinstance(chunk, AIMessageChunk):
-                        await self.log("agent", "saved; read-back made from the saved result (no second model call)")
-                    answered_by = chunk.response_metadata.get("model_name")
-                    if answered_by and answered_by != self.answered_model:
-                        self.answered_model = answered_by
-                        await self.events.put({"type": "model", "at": self.at, "model": answered_by})
-                    if answered_by and answered_by != MAIN_MODEL and not self.backup_logged:
-                        self.backup_logged = True
-                        await self.log("agent", f"main model failed; backup model {answered_by} answered")
-                    if getattr(chunk, "tool_call_chunks", None):
-                        names = [c["name"] for c in chunk.tool_call_chunks if c.get("name")]
-                        if names:
-                            await self.log("agent", f"asked for tool {', '.join(names)}")
-                        await self.give_instant("the agent asked for a tool")
                     sentence += chunk.content
                     while match := SENTENCE_END.search(sentence):
                         await self.speak(speech, sentence[: match.end()])
@@ -84,6 +72,7 @@ class TurnReply:
                 if sentence.strip():
                     await self.speak(speech, sentence)
             await thinking  # raises if the agent failed
+            transactions.mark_delivered(self.conversation, self.turn_id)
             await self.log("agent", "reply finished")
         finally:
             timer.cancel()
@@ -93,14 +82,35 @@ class TurnReply:
     async def think(self, chunks: asyncio.Queue):
         """Runs the agent and passes on what it streams: reply text, tool requests, tool results."""
         try:
+            trace.record(self.conversation, self.turn_id, {"type": "request", "text": self.text})
             stream = graph.astream(
-                {"messages": [HumanMessage(self.text)]},
-                {"configurable": {"thread_id": self.conversation, "turn": str(uuid.uuid4())}},  # turn: for the tools
-                stream_mode="messages",
+                {"text": self.text},
+                {"configurable": {"thread_id": self.conversation, "turn": self.turn_id}, "recursion_limit": 64},
+                stream_mode="custom",
             )
-            async for chunk, _ in stream:
-                if isinstance(chunk, (AIMessage, ToolMessage)):  # AIMessage (not a chunk): read-back made in code
-                    await chunks.put(chunk)
+            said = False  # the graph streamed the reply in pieces; its final "answer" is then only for the trace
+            async for event in stream:
+                if event["type"] != "say_delta":  # one line per model token would flood the trace
+                    trace.record(self.conversation, self.turn_id, event)
+                if event["type"] == "tool":
+                    await chunks.put(ToolMessage(event["result"], tool_call_id="display", name=event["name"],
+                        additional_kwargs={"arguments": event.get("arguments", {}), "specialist": event.get("specialist")}))
+                elif event["type"] == "say_delta":
+                    said = True
+                    await chunks.put(AIMessage(event["text"]))
+                elif event["type"] == "say":
+                    said = True
+                    await chunks.put(AIMessage(event["text"] + " "))  # keeps one specialist's answer apart from the next
+                elif event["type"] == "answer":
+                    if not said:
+                        await chunks.put(AIMessage(event["text"]))
+                else:
+                    await self.events.put({**event, "at": self.at})
+                    if event["type"] == "usage":
+                        await self.events.put({"type": "model", "at": self.at, "model": event["model"]})
+        except Exception as error:
+            trace.record(self.conversation, self.turn_id, {"type": "error", "message": str(error)})
+            raise
         finally:
             await chunks.put(None)
 

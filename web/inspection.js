@@ -50,6 +50,29 @@ export function useInspection(captureAudio, ttsModel) {
     if (event.type === "inspection") {
       const audio = Object.fromEntries(Object.entries(event.audio || {}).map(([key, value]) => [key, url(new Blob([decodeAudio(value)], { type: "audio/wav" }))]));
       update(id, event.stage, () => ({ model: event.model, state: event.state, result: event.result, elapsed_ms: event.elapsed_ms, audio }));
+    } else if (event.type === "route") {
+      update(id, "router", () => ({ state: "done", model: event.model, elapsed_ms: event.elapsed_ms,
+        result: { specialists: event.specialists, primary: event.primary, probabilities: event.probabilities, uncertain: event.uncertain,
+          followup: event.followup, resumed: event.resumed, prism_specialists: event.prism_specialists,
+          input_tokens: event.input_tokens } }));
+    } else if (event.type === "specialist") {
+      update(id, "agent", (old) => ({ ...old, state: "active", model: event.model || old.model, result: { ...old.result,
+        specialists: [...(old.result?.specialists || []), { name: event.name, tools: event.tools }] } }));
+    } else if (event.type === "model_response") {
+      update(id, "agent", (old) => ({ ...old, result: { ...old.result,
+        model_proposals: [...(old.result?.model_proposals || []), { specialist: event.specialist,
+          text: event.text, tool_calls: event.tool_calls, invalid_tool_calls: event.invalid_tool_calls }] } }));
+    } else if (event.type === "transaction") {
+      update(id, "router", () => ({ state: "done", model: "Python", result: { action: "confirmation / undo; no LLM" } }));
+      update(id, "agent", (old) => ({ ...old, state: "done", model: "Python", result: { ...old.result,
+        transactions: [...(old.result?.transactions || []), event] } }));
+    } else if (event.type === "validation") {
+      update(id, "agent", (old) => ({ ...old, result: { ...old.result,
+        validations: [...(old.result?.validations || []), event] } }));
+    } else if (event.type === "usage") {
+      update(id, "agent", (old) => ({ ...old, result: { ...old.result,
+        usage: [...(old.result?.usage || []), { specialist: event.specialist, model: event.model,
+          input_tokens: event.input_tokens, output_tokens: event.output_tokens }] } }));
     } else if (event.type === "turn") {
       update(id, "agent", () => ({ state: "active", model: "Kiro agent", result: { input_text: event.text } }));
     } else if (event.type === "model") {
@@ -58,7 +81,8 @@ export function useInspection(captureAudio, ttsModel) {
     } else if (event.type === "tool") {
       let result;
       try { result = JSON.parse(event.result); } catch { result = event.result; }
-      update(id, "agent", (old) => ({ ...old, result: { ...old.result, tools: [...(old.result?.tools || []), { name: event.name, result }] } }));
+      update(id, "agent", (old) => ({ ...old, result: { ...old.result, tools: [...(old.result?.tools || []),
+        { name: event.name, specialist: event.specialist, arguments: event.arguments, result }] } }));
     } else if (event.type === "reply") {
       if (!event.instant) update(id, "agent", (old) => ({ ...old, result: { ...old.result, reply_text: [old.result?.reply_text, event.text].filter(Boolean).join(" ") } }));
       update(id, "voice", (old) => ({ ...old, state: "active", model: ttsModel || "Speech synthesis",

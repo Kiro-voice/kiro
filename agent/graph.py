@@ -1,148 +1,373 @@
-"""The agent: one model with all the tools (from a ranked list of models in config), built with LangGraph.
+"""Prism -> scoped specialists -> sequential tools -> one spoken reply.
 
-  agent --(asks for a tool)--> tools --> agent --(plain reply)--> end
-                                     +--(all saves went through)--> readback (spoken from code) --> end
-
-The model itself decides whether a turn needs a tool; that choice is the intent check.
-Memory: the chat history is kept per conversation (thread id). The model sees the last memory_messages chat
-messages (shopkeeper's turns and kiro's replies), plus the tool calls and results between them; results from
-earlier turns are cut down to their key facts.
-Prompt: the system prompt from config, plus the shop's current item and customer names.
+Only recent dialogue and saved receipts cross turns. Schemas and full lookup
+results stay inside a specialist's current turn. Custom events expose routing,
+usage and tools without speaking intermediate agent text.
 """
 
 import json
-import os
+import re
+import time
+from typing import TypedDict
 
-from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
-from langchain_groq import ChatGroq
-from langchain_openai import ChatOpenAI
-from langgraph.checkpoint.memory import InMemorySaver
-from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.config import get_stream_writer
+from langgraph.graph import END, START, StateGraph
 
+from agent import context, router, specialists
 from agent.readback import read_back
-from agent.tools import TOOLS
-from store.records import shop_names
+from agent.clarification import QUESTIONS, blocked, memory_reply
+from agent.tools import asked_about
+from store.names import mentioned
+from store import transactions
 from voice.config import settings
 
-load_dotenv()  # GROQ_API_KEY, SARVAM_API_KEY
-
-SARVAM_CHAT_URL = "https://api.sarvam.ai/v1"  # Sarvam's chat API takes OpenAI-style requests
-
-
-def chat_model(provider: str, name: str, retries: int):
-    if provider == "groq":
-        llm = ChatGroq(model=name, reasoning_effort=settings["agent_reasoning"], max_retries=retries)
-    elif provider == "sarvam":
-        llm = ChatOpenAI(model=name, base_url=SARVAM_CHAT_URL, api_key=os.environ["SARVAM_API_KEY"],
-                         reasoning_effort=settings["agent_reasoning"], max_retries=retries)
-    else:
-        raise ValueError(f"unknown provider {provider} in agent_models")
-    return llm.bind_tools(TOOLS)
+ranked = specialists.ranked
+MAIN_MODEL = specialists.MAIN_MODEL
+READ_BACK_TOOLS = {"record_bill", "record_delivery", "add_udhaar", "udhaar_paid", "update_price", "correct_entry",
+                   "correct_payment_mode", "record_expense"}
+# Optional arguments the model sometimes fills with the string "null" instead of null
+NULLABLE = {"record_bill": ("customer", "cash", "upi", "udhaar", "bill_total"), "udhaar_list": ("customer",), "check_stock": ("item",)}
 
 
-# The models from config, best first, skipping any whose provider has no API key in .env. Each one except the last
-# gets no retries, so a failure moves straight on to the next model with no wait.
-KEYS = {"groq": "GROQ_API_KEY", "sarvam": "SARVAM_API_KEY"}
-ranked = [m for m in settings["agent_models"] if os.environ.get(KEYS.get(m["provider"], ""))]
-models = [chat_model(m["provider"], m["model"], retries=0 if i < len(ranked) - 1 else 2) for i, m in enumerate(ranked)]
-model = (models[0].with_fallbacks(models[1:]) if len(models) > 1 else models[0]) if models else None
-MAIN_MODEL = ranked[0]["model"] if ranked else None
+def transaction_receipts(result):
+    if result.get("status") != "saved":
+        return []
+    if "entries" in result:
+        return [receipt for entry in result["entries"] for receipt in transaction_receipts(entry)]
+    return [{key: value for key, value in result.items() if key not in {"alerts", "stock_now", "customer_owes_now"}}]
 
 
-def system_prompt() -> str:
-    """Built every turn, so new items and customers show up straight away."""
-    items, customers = shop_names()
-    item_list = ", ".join(f"{i.name} ({i.name_en}, {i.unit})" for i in items)
-    return f"{settings['system_prompt']}\n\nItems in the shop: {item_list}.\nCustomers: {', '.join(customers)}."
+def say(before, after):
+    """Send each new answer to the voice as soon as it's ready, not after every specialist has finished."""
+    for text in after[len(before):]:
+        get_stream_writer()({"type": "say", "text": text})
 
 
-def is_chat(message) -> bool:
-    """A shopkeeper turn or a kiro reply (not a tool call or tool result)."""
-    return isinstance(message, HumanMessage) or (isinstance(message, AIMessage) and not message.tool_calls)
+# Without tools, a saved/noted claim or a number the owner didn't say would be invented: ask instead.
+CLAIMS = re.compile(r"सेव|लिख दिया|लिख ली|नोट कर|दर्ज कर|saved", re.IGNORECASE)
 
 
-def recent(messages: list) -> list:
-    """The last memory_messages chat messages with the tool calls between them, starting at a shopkeeper turn."""
-    start, counted = len(messages) - 1, 0
-    for i in range(len(messages) - 1, -1, -1):
-        start = i
-        counted += is_chat(messages[i])
-        if counted >= settings["memory_messages"]:
-            break
-    while not isinstance(messages[start], HumanMessage):  # never start halfway through a turn
-        start += 1
-    kept = messages[start:]
-    this_turn = max(i for i, m in enumerate(kept) if isinstance(m, HumanMessage))
-    return [shrink(m) if i < this_turn and isinstance(m, ToolMessage) else m for i, m in enumerate(kept)]
+def general_reply(text, owner_text):
+    text = (text or "").strip()
+    invented = set(re.findall(r"\d+", text)) - set(re.findall(r"\d+", owner_text))
+    return QUESTIONS["other"] if not text or CLAIMS.search(text) or invented else text
 
 
-# What an earlier turn's tool result keeps in memory (fewer tokens). Lookups are dropped: their numbers may be old.
-KEEP = {"status", "reason", "name", "why", "next", "entry_id", "udhaar_entry_id", "type", "entry_type", "udhaar_kind",
-        "item", "quantity", "unit", "total", "amount", "udhaar_amount", "payment_mode", "customer", "removed",
-        "new_quantity", "new_amount", "new_price", "sale"}
+def about(call):
+    """What a tool call is about, in the owner's terms, so a question can name it ("2 कोका-कोला")."""
+    args = call["args"]
+    if args.get("items"):
+        return " और ".join(f"{line.get('quantity', 0):g} {line.get('item', '')}" for line in args["items"])
+    if args.get("customer") and args.get("amount"):
+        return f"{args['customer']} के {args['amount']:g} रुपये"
+    return args.get("item") or args.get("customer") or args.get("name") or args.get("description") or ""
 
 
-def shrink(message: ToolMessage) -> ToolMessage:
-    try:
-        result = json.loads(message.content)
-    except (TypeError, ValueError):
-        return message
-    if result.get("status") in ("ok", "not_found"):
-        short = {"status": result["status"], "note": "earlier lookup; look up again for current numbers"}
-    else:
-        short = {k: v for k, v in result.items() if k in KEEP}
-    return message.model_copy(update={"content": json.dumps(short, ensure_ascii=False)})
+PAYMENT_REASONS = {"payment_method_omitted", "payment_evidence_missing", "payment_quote_mismatch", "several_unstated_amounts"}
 
 
-async def agent(state: MessagesState) -> dict:
-    if model is None:
-        raise RuntimeError("no agent model: add GROQ_API_KEY or SARVAM_API_KEY to .env")
-    return {"messages": [await model.ainvoke([SystemMessage(system_prompt())] + recent(state["messages"]))]}
+def stuck_question(call, reason):
+    """The question after the model repeats a rejected call: about that one entry, not "यह एंट्री"."""
+    subject = about(call)
+    if not subject:
+        return "यह एंट्री अभी सेव नहीं हुई। इसे एक बार फिर बताइए।"
+    if reason in PAYMENT_REASONS:
+        return f"{subject} का भुगतान कैसे हुआ, नकद, यूपीआई या उधार, और कितना?"
+    if reason == "customer_not_named":
+        return f"{subject} किसके नाम लिखूँ?"
+    return f"{subject} वाली एंट्री अभी सेव नहीं हुई। इसे एक बार फिर बताइए।"
 
 
-# Tools whose saved result kiro can read back from code, so the turn ends without a second model call.
-# (add_customer / add_item aren't here: a save usually follows them in the same turn.)
-READ_BACK_TOOLS = {"stock_in", "record_sale", "add_udhaar", "udhaar_paid", "update_price", "correct_entry"}
+ADDED = ("new_customer", "new_item")  # after these the model goes on to the entry that needed them
+WAITING = ("not_saved", "not_found", "clarification", "pending_confirmation")
+OUTCOMES = ("saved", *WAITING)  # a write's final result this turn; anything else goes back to the model
 
 
-def readback_results(messages: list) -> list[dict] | None:
-    """Everything saved this turn, if the turn can end with a read-back made in code: every tool result since the
-    shopkeeper's message is a save that went through, and the model said nothing more is left to save.
-    Otherwise None, and the turn goes back to the model."""
-    last_call = next(m for m in reversed(messages) if isinstance(m, AIMessage) and m.tool_calls)
-    if any(call["args"].get("more_to_save", True) for call in last_call.tool_calls):
-        return None
-    start = max(i for i, m in enumerate(messages) if isinstance(m, HumanMessage))
-    results = []
-    for message in messages[start + 1:]:
-        if not isinstance(message, ToolMessage):
+def entry_reply(done, held, asks=()):
+    """Short "saved" first, then a question for each entry still waiting. Questions a plain "हाँ" answers go
+    last, so a yes always answers the last thing kiro asked."""
+    saved = [f"{result['customer']} को जोड़ दिया।" if result.get("type") == "new_customer" else
+             f"{result['item']} जोड़ दिया, {result['price']:g} रुपये प्रति {result['unit']}।" if result.get("type") == "new_item"
+             else read_back(result) for result in done]
+    return " ".join((["ठीक है,"] if saved else []) + list(dict.fromkeys(saved)) + list(dict.fromkeys(held)) + list(dict.fromkeys(asks)))
+
+
+def steer(call, result):
+    """What the model reads back: a waiting entry shouldn't stop the request's other writes, and a customer
+    just added should get the entry that was waiting for them."""
+    if result.get("type") in ADDED:
+        return {**result, "next": "Now make the entry the owner gave for it, e.g. the bill for this customer or the "
+                                  "delivery of this item, with the same quantities. If there was none, you are done."}
+    if result.get("status") in WAITING and call["args"].get("more_to_save"):
+        return {**result, "next": "This entry now waits for the owner; the shop code asks them. Don't act on it yet. "
+                                  "Make the request's other writes now."}
+    return result
+
+
+def looked_up(messages):
+    return any(isinstance(message, ToolMessage) and json.loads(message.content).get("status") == "ok" for message in messages)
+
+
+class State(TypedDict, total=False):
+    text: str
+    history: list[dict]
+    routes: list[str]
+    index: int
+    messages: list
+    answers: list[str]
+    receipts: list[dict]
+    completed: bool
+    rounds: int
+    results: dict
+    pending: list[dict]
+    source_text: str
+    followup: bool
+    controlled: bool
+    done: list[dict]
+    held: list[str]
+    asks: list[str]
+
+
+async def triage(state: State, config):
+    conversation = config["configurable"]["thread_id"]
+    history = context.recent(conversation)
+    control = transactions.respond(conversation, config["configurable"]["turn"], state["text"])
+    if control is not None and not (control.get("reason") == "no_pending_draft" and asked_about.get(conversation)):
+        get_stream_writer()({"type": "transaction", "result": control})
+        # Questions from the last reply that weren't about a read-back are asked again once the yes/no is handled.
+        carried = [proposal for proposal in (history[-1].get("pending", []) if history else [])
+                   if proposal["result"].get("status") != "pending_confirmation" and proposal["result"].get("question")]
+        if control.get("status") not in ("saved", "deferred") or control.get("next"):
+            carried = []
+        answer = " ".join([read_back(control), *dict.fromkeys(proposal["result"]["question"] for proposal in carried)])
+        say([], [answer])
+        return {"history": history, "routes": [], "index": 0, "answers": [answer],
+                "receipts": transaction_receipts(control), "pending": carried, "controlled": True,
+                # the answer to a carried question still needs the request it came from (e.g. the customer's name)
+                "source_text": f"{history[-1]['source_text']}\n{state['text']}" if carried else state["text"]}
+    start = time.perf_counter()
+    selection = await router.route(state["text"], history)
+    # A bare yes or no right after kiro's reply answers it; Prism scored the same "हाँ जी" 0.28 once and 0.96 the next time.
+    action = transactions.control_text(state["text"])
+    followup = selection.get("followup", False) or (bool(history) and (transactions.is_yes(action) or transactions.only(action, transactions.NEGATE)))
+    selection = {**selection, "followup": followup}
+    if followup and history:
+        pending_routes = list(dict.fromkeys(proposal["specialist"] for proposal in history[-1].get("pending", [])))
+        if pending_routes:
+            selection = {**selection, "prism_specialists": selection["specialists"],
+                         "specialists": pending_routes, "resumed": True}
+    if not followup:
+        asked_about.pop(conversation, None)
+    get_stream_writer()({"type": "route", "model": settings["router_model"], **selection,
+                         "elapsed_ms": round((time.perf_counter() - start) * 1000)})
+    source = f"{history[-1]['source_text']}\n{state['text']}" if followup and history else state["text"]
+    return {"history": history, "routes": selection["specialists"], "index": 0, "messages": [],
+            "answers": [], "receipts": [], "rounds": 0, "results": {}, "completed": False,
+            "pending": [], "source_text": source, "followup": followup, "controlled": False, "done": [], "held": [], "asks": []}
+
+
+def prior_messages(history, specialist_name):
+    messages = []
+    for turn in history:
+        if specialist_name == "memory" and "memory" not in turn["specialists"]:
             continue
-        try:
-            result = json.loads(message.content)
-        except (TypeError, ValueError):
-            return None
-        if message.name not in READ_BACK_TOOLS or result.get("status") != "saved":
-            return None
-        results.append(result)
-    return results or None
+        messages += [HumanMessage(turn["user"]), AIMessage(turn["assistant"])]
+        if turn["receipts"] and specialist_name != "memory":
+            messages.append(SystemMessage("Earlier saved receipts for corrections only; look up current balances again: "
+                                          + json.dumps(turn["receipts"], ensure_ascii=False)))
+        pending = [proposal for proposal in turn.get("pending", [])
+                   if specialist_name != "memory" or proposal["specialist"] == "memory"]
+        if pending:
+            messages.append(SystemMessage("Earlier uncommitted proposals; keep their names and values unless the owner corrects them. "
+                "They require the owner's answer, not just another turn: " + json.dumps(pending, ensure_ascii=False)))
+    return messages
 
 
-def after_tools(state: MessagesState) -> str:
-    return "readback" if readback_results(state["messages"]) else "agent"
+async def specialist(state: State):
+    name = state["routes"][state["index"]]
+    messages = state["messages"]
+    if not messages:
+        messages = [SystemMessage(specialists.prompt(name, state["text"])), *prior_messages(state["history"], name)]
+        if state["index"]:
+            if name == "memory":
+                messages.append(SystemMessage("Completed specialists: " + ", ".join(state["routes"][:state["index"]])
+                    + ". Their ledger activities must not be copied into memory. Extract only the requested lasting fact or deferred task."))
+            else:
+                messages.append(SystemMessage("Other specialists already handled their parts of this same request. "
+                    "Do not repeat, ask about or act on their tasks. Their responses: "
+                    + json.dumps(state["answers"], ensure_ascii=False)))
+        messages.append(HumanMessage(state["text"]))
+        get_stream_writer()({"type": "specialist", "name": name,
+                             "tools": [tool.name for tool in specialists.GROUPS[name]]})
+    retry = bool(messages and isinstance(messages[-1], ToolMessage) and json.loads(messages[-1].content).get("status") == "invalid_tool_call")
+    options = {"tool_choice": "required"} if name != "general" and (state["rounds"] == 0 or retry) else {}
+    # Only a reports answer after a lookup is spoken as the model wrote it; stream its words straight to the voice.
+    streaming = name == "reports" and looked_up(messages)
+    if streaming:
+        response = None
+        async for chunk in specialists.model(name).astream(messages, **options):
+            response = chunk if response is None else response + chunk
+            if chunk.content:
+                get_stream_writer()({"type": "say_delta", "text": chunk.content})
+    else:
+        response = await specialists.model(name).ainvoke(messages, **options)
+    get_stream_writer()({"type": "model_response", "specialist": name,
+                         "text": response.content, "tool_calls": response.tool_calls,
+                         "invalid_tool_calls": response.invalid_tool_calls})
+    usage = response.usage_metadata or {}
+    get_stream_writer()({"type": "usage", "specialist": name,
+        "model": response.response_metadata.get("model_name", MAIN_MODEL),
+        "input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0)})
+    answers = state["answers"]
+    if not response.tool_calls:
+        if name in ("sales", "inventory"):
+            text = entry_reply(state.get("done", []), state.get("held", []), state.get("asks", [])) or QUESTIONS["other"]
+        elif name == "general":
+            text = general_reply(response.content, state["text"])
+        elif name == "memory":
+            last = next((json.loads(message.content) for message in reversed(messages) if isinstance(message, ToolMessage)), {})
+            text = memory_reply(last)
+        else:
+            text = response.content if looked_up(messages) else QUESTIONS["other"]
+        answers = [*answers, text]
+        if not streaming:
+            say(state["answers"], answers)
+    return {"messages": [*messages, response], "answers": answers, "completed": not response.tool_calls}
 
 
-async def readback(state: MessagesState) -> dict:
-    return {"messages": [AIMessage(" ".join(read_back(r) for r in readback_results(state["messages"])))]}
+async def tools(state: State, config):
+    name = state["routes"][state["index"]]
+    allowed = {tool.name: tool for tool in specialists.GROUPS[name]}
+    messages = state["messages"].copy()
+    receipts = state["receipts"].copy()
+    cached = state["results"].copy()
+    pending = state["pending"].copy()
+    batch = []
+    tool_config = {**config, "configurable": {**config["configurable"], "owner_text": state["text"],
+                                             "allow_confirmation": state["followup"], "source_text": state["source_text"]}}
+    calls = messages[-1].tool_calls
+    multiple_bills = {"record_delivery"} if len({json.dumps(call["args"], sort_keys=True)
+                                                 for call in calls if call["name"] == "record_delivery"}) > 1 else set()
+    # Several bills are fine when paid differently (Coca-Cola cash, Bisleri udhaar). Two with the same buyer and
+    # payment methods are one bill split up, which would dodge the long-bill confirmation.
+    bills = [json.dumps([call["args"].get("customer"), sorted(payment.get("method", "") for payment in call["args"].get("payments") or [])])
+             for call in calls if call["name"] == "record_bill"]
+    if len(bills) != len(set(bills)):
+        multiple_bills.add("record_bill")
+    for call in calls:
+        arguments = call["args"].copy()
+        for field in NULLABLE.get(call["name"], ()):
+            if isinstance(arguments.get(field), str) and arguments[field].strip().casefold() in ("null", "none", ""):
+                arguments[field] = None
+        args = {key: value for key, value in arguments.items() if key != "more_to_save"}
+        key = json.dumps([call["name"], args], sort_keys=True, ensure_ascii=False)
+        wrong_correction = (call["name"] == "correct_entry" and (
+            (name == "inventory" and not str(args.get("entry_id", "")).startswith("stock-")) or
+            (name == "sales" and not str(args.get("entry_id", "")).startswith(("sale-", "udhaar-", "expense-")))))
+        recent_ids = {receipt.get("entry_id") for receipt in state["receipts"]}
+        recent_ids.update(receipt.get("entry_id") for turn in state["history"] for receipt in turn["receipts"])
+        unknown_correction = call["name"] in ("correct_entry", "correct_payment_mode") and args.get("entry_id") not in recent_ids
+        if call["name"] not in allowed or wrong_correction:
+            result = {"status": "not_saved", "reason": "Tool not available to this specialist"}
+        elif call["name"] in multiple_bills:
+            result = {"status": "invalid_tool_call", "reason": "multiple_partial_bills",
+                      "next": "Put all items with the same buyer and the same payment in one call."}
+        elif unknown_correction:
+            result = {"status": "not_saved", "reason": "Correction target is not a recent saved receipt",
+                      "next": "Ask which recent entry the owner means; do not invent an entry ID."}
+        elif call["name"] in ("record_bill", "add_udhaar", "udhaar_paid") and args.get("customer") \
+                and not mentioned(state["source_text"], args["customer"]):
+            # The model's mistake, not a question for the owner: it borrowed a name the owner didn't say.
+            fix = ("Call record_bill again with customer=null; a customer is only needed for udhaar."
+                   if call["name"] == "record_bill" else "If the owner named nobody, ask_clarification with reason customer.")
+            result = {"status": "invalid_tool_call", "reason": "customer_not_named",
+                      "next": f"{args['customer']} was not named by the owner in this request. {fix}"}
+        elif key in cached and cached[key].get("status") == "invalid_tool_call":
+            # Same rejected call again: stop instead of spending the remaining rounds on it.
+            result = {"status": "not_saved", "reason": "repeated_invalid_call",
+                      "question": stuck_question(call, cached[key].get("reason"))}
+        elif key in cached:
+            result = cached[key]
+        else:
+            try:
+                raw = await allowed[call["name"]].ainvoke(arguments, config=tool_config)
+                result = json.loads(raw)
+            except (ValueError, OSError) as error:
+                result = {"status": "not_saved", "reason": str(error)}
+            if result.get("status") in ("saved", "pending_confirmation", "invalid_tool_call"):
+                cached[key] = result
+                if result.get("status") == "saved" and result.get("type") != "memory":
+                    receipts.extend(transaction_receipts(result))
+        message = ToolMessage(json.dumps(steer(call, result), ensure_ascii=False), tool_call_id=call["id"], name=call["name"])
+        messages.append(message)
+        batch.append((call, result))
+        if result.get("status") in ("not_saved", "pending_confirmation"):
+            pending.append({"specialist": name, "tool": call["name"], "arguments": arguments, "result": result})
+        get_stream_writer()({"type": "tool", "name": call["name"], "arguments": arguments,
+                             "result": message.content, "specialist": name})
+    # A stuck entry waits for the owner while the clear ones are still saved: its question is held and spoken
+    # after the saved entries, once the specialist has made every write of the request.
+    done = [*state.get("done", []), *(result for call, result in batch
+                                      if result.get("status") == "saved"
+                                      and (call["name"] in READ_BACK_TOOLS or result.get("type") in ADDED))]
+    held = [*state.get("held", []), *(result["question"] if result.get("status") == "clarification" else blocked(result, about(call))
+                                      for call, result in batch if result.get("status") in WAITING and result.get("status") != "pending_confirmation")]
+    asks = [*state.get("asks", []), *(result["question"] for _, result in batch if result.get("status") == "pending_confirmation")]
+    more = bool(batch) and batch[-1][0]["args"].get("more_to_save", False)
+    rounds = state["rounds"] + 1
+    answers = state["answers"]
+    completed = True
+    if all(call["name"] == "not_my_task" for call, _ in batch):
+        if done or held or asks:
+            answers = [*answers, entry_reply(done, held, asks)]
+    elif all(call["name"] in {tool.name for tool in specialists.MEMORY_TOOLS}
+             and result.get("status") in ("saved", "already_exists") for call, result in batch):
+        answers = [*answers, " ".join(memory_reply(result) for _, result in batch)]
+    elif all(call["name"] in ("udhaar_list", "customer_statement") and result.get("status") == "ok" for call, result in batch):
+        replies = []
+        for _, result in batch:
+            if result.get("customer"):
+                replies.append(f"रिकॉर्ड के मुताबिक {result['customer']} का बकाया {result.get('owes', result.get('balance'))} रुपये है।")
+            else:
+                replies.append(f"कुल बकाया {result['total']} रुपये है। " + " ".join(f"{entry['customer']} के {entry['owes']} रुपये।" for entry in result['pending'][:3]))
+        answers = [*answers, " ".join(replies)]
+    elif all(result.get("status") in OUTCOMES and result.get("type") not in ADDED for _, result in batch) and not more:
+        answers = [*answers, entry_reply(done, held, asks)]
+    elif rounds >= settings["agent_max_tool_rounds"]:
+        unclear = " और ".join(dict.fromkeys(filter(None, (about(call) for call, result in batch if result.get("status") not in OUTCOMES))))
+        answers = [*answers, " ".join(filter(None, [entry_reply(done, held, asks),
+                   f"{unclear} वाली बात मुझे साफ़ नहीं हुई, इसे एक बार फिर बताइए।" if unclear else "यह बात मुझे साफ़ नहीं हुई, एक बार फिर बताइए।"]))]
+    else:
+        completed = False  # the model fixes a rejected call, uses a lookup, or makes the request's other writes
+    say(state["answers"], answers)
+    return {"messages": messages, "receipts": receipts, "results": cached, "done": done, "held": held, "asks": asks,
+            "answers": answers, "completed": completed, "rounds": rounds, "pending": pending}
 
 
-builder = StateGraph(MessagesState)
-builder.add_node("agent", agent)
-builder.add_node("tools", ToolNode(TOOLS))
-builder.add_node("readback", readback)
-builder.add_edge(START, "agent")
-builder.add_conditional_edges("agent", tools_condition)  # tool calls go to "tools", a plain reply ends
-builder.add_conditional_edges("tools", after_tools, ["readback", "agent"])  # saves went through: read back from code
-builder.add_edge("readback", END)
-graph = builder.compile(checkpointer=InMemorySaver())  # history lives in memory until the server restarts
+def advance(state: State):
+    return {"index": state["index"] + 1, "messages": [], "rounds": 0, "done": [], "held": [], "asks": []}
+
+
+def finish(state: State, config):
+    if not state["answers"]:
+        say([], [QUESTIONS["other"]])
+    text = " ".join(dict.fromkeys(state["answers"])) or QUESTIONS["other"]
+    context.remember(config["configurable"]["thread_id"], state["text"], text, state["routes"], state["receipts"],
+                     state["pending"], state["source_text"])
+    get_stream_writer()({"type": "answer", "text": text})
+
+
+builder = StateGraph(State)
+builder.add_node("route", triage)
+builder.add_node("specialist", specialist)
+builder.add_node("tools", tools)
+builder.add_node("advance", advance)
+builder.add_node("finish", finish)
+builder.add_edge(START, "route")
+builder.add_conditional_edges("route", lambda state: "finish" if state.get("controlled") else "specialist")
+builder.add_conditional_edges("specialist", lambda state: "advance" if state["completed"] else "tools")
+builder.add_conditional_edges("tools", lambda state: "advance" if state["completed"] else "specialist")
+builder.add_conditional_edges("advance", lambda state: "specialist" if state["index"] < len(state["routes"]) else "finish")
+builder.add_edge("finish", END)
+graph = builder.compile()

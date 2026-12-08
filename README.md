@@ -57,25 +57,51 @@ clips. Previews stay in the browser; playing one stops listening so it cannot be
 - **Sounds unfinished:** kiro waits up to 10 s for the rest.
 
 ### The agent
-- **One LangGraph agent with 13 tools:** stock in, sales (cash, UPI or udhaar), udhaar given and paid back, new
-  customers and items, price changes, fixing an entry, and lookups for stock, what to restock, udhaar, and today's
-  sales and summary.
-- **Checks enforced in code, not just asked for in the prompt.** For example:
-  - A new customer or item is created only after the shopkeeper says yes.
-  - A sale over ₹2,000, or a large quantity, is saved only after he confirms it.
-  - Names match despite spelling differences and "जी" or "भैया", but शर्मा and वर्मा are never mixed up.
-- **About half the tokens per save:**
-  - After a save, kiro's spoken read-back is built from the saved result in code, instead of a second model call.
-  - Older tool results are trimmed in memory, and the model remembers only the last 6 messages.
-  - **Result:** a save went from about 5,000–6,000 tokens to about 2,000–2,700.
+Sarvam Prism routes each request to sales/payments, inventory, reports or memory. A mixed request can use
+several specialists. Each runs `sarvam-105b-conversations` with only its own tools. Reports have no write tools.
+Saves are confirmed in a few words made in code ("ठीक है, बिक्री सेव कर दी।"), not by another model call.
+The right panel shows routing probabilities, resumed proposals, specialist tools, arguments, results and token usage.
 
-### Streaming: why it feels fast
-- **kiro's reply is spoken sentence by sentence as it's written**, over Sarvam's streaming voice, which connects
-  while the agent is still thinking.
-- **kiro starts speaking about 1–1.5 s after you stop talking.**
-- **Speech safety:**
-  - A reply line with nothing to say (like an emoji) is skipped. Sarvam rejected one, which broke a turn.
-  - The same sentence is never spoken twice in one turn.
+Recent dialogue and saved entry receipts live in memory for `conversation_seconds`
+(default 120). Microphone Stop/Start keeps the same browser-tab conversation; restarting the server clears it.
+Old tool schemas and full lookup results are not carried into new turns. Current balances are looked up again.
+Financial confirmations and undo run in Python without a router or model call. Pending financial proposals survive restarts in SQLite.
+
+Lasting facts and deferred questions are stored in `data/memory/shop_profile.md` and `open_loops.md` as
+structured JSON blocks in Markdown. Tools add/update individual records; the model cannot replace arbitrary files.
+Writes are atomic. Facts and loops survive restarts; resolving a loop does not approve or save a financial entry.
+Memory search uses keywords, with available notes returned for inspection if a name/topic uses another script.
+These local files and voice references are ignored by Git and excluded from the Docker image.
+
+Additional tools cover dated sales reports, customer statements, expenses and dated expense totals.
+Recent cash/UPI sale payment modes can be corrected without changing quantities or udhaar amounts.
+New expenses use integer paise. Existing sale/udhaar tables retain their original numeric representation.
+New customers/items need an explicit affirmative follow-up. Financial writes go through `store/transactions.py`:
+
+- One `record_bill` call saves all items, payment allocations, linked udhaar and inventory in one SQLite transaction.
+  Amounts are validated in integer paise; missing/excess payments and ambiguous customers never commit.
+- Confirmation is required for totals, udhaar or unit prices above ₹2,000, quantities above 10, split payments,
+  discounts, price overrides, stock shortages and corrections. Deliveries use the same quantity checks.
+  Udhaar and repayments below that save at once. A new udhaar customer is one question: the owner's yes adds them
+  and saves the entry. A yes or no answers only what kiro just read back; anything else waiting is asked next.
+- More than 5 products: Kiro offers a full readback; the first “haan” repeats the list, the next confirms it.
+- Numeric payment allocations require owner quotes (currency fillers and punctuation may differ). A method omitted by the model is rejected;
+  words-only/implicit amounts require readback. This does not guarantee correct STT or semantic interpretation.
+- Pending proposals expire after 10 minutes (checked on the next interaction). “Ruko” parks them in SQLite;
+  nothing is copied to memory files or committed. Changed proposals require a new readback.
+- Confirmation applies only after the readback response was sent successfully. Changed ledger/stock invalidates it.
+  Requests are deduplicated by conversation, turn and arguments, including across concurrent retries/restarts.
+- “Kiro, last entry hata do” undoes the latest automatic save within 2 minutes, restoring its stock effects.
+  A journal entry remains. Confirmed or subsequently modified transactions need an explicit correction.
+
+Schema setup adds payment columns without changing old ledger values. Split/discount bill corrections and
+advance credit are not supported yet: Kiro asks for clarification instead. SQLite transactions are local;
+independent activities handled by different specialists are not one combined atomic transaction.
+
+### Streaming
+Each specialist's part is spoken as soon as it is ready, and report answers stream word by word, using Sarvam's
+streaming voice. The voice connection opens while the agent works. Intermediate specialist text is not spoken.
+Reply lines without words are skipped, and repeated sentences are not spoken twice in one turn.
 
 ### Dashboard
 A live dashboard shows today's sales and how they were paid, pending udhaar, stock with low items highlighted, and
@@ -124,3 +150,17 @@ Notes:
 - Without keys, the page and dashboard still work; voice stays off and the page says which key is missing.
 - The shop's data is kept between restarts. To start again from the demo data: `docker compose down -v`.
 - The browser needs permission to use the mic, and an internet connection (the page loads its libraries online).
+
+### Agent debugging and financial checks
+
+The router selects independent domains at its configured threshold and uses a separate primary choice when
+none qualifies. General replies come from the model without tools; one that claims a save or gives a number the
+owner didn't say is replaced by a fixed question.
+The first specialist response must call a tool or `ask_clarification`. Balance responses and successful
+memory acknowledgements come from actual tool results. Financial confirmation reads the exact stored
+proposal; no model-provided confirmation flag can authorize a commit.
+
+Each turn writes request text, routes/probabilities, model proposals, validation, tool arguments/results
+and the final answer to `data/logs/agent.jsonl`. Logs rotate at 2 MB with two backups, are local/private,
+and exclude audio and API keys. They survive server restarts and are ignored by Git and Docker builds.
+Deferred notes store an exact quoted clause from the owner, rather than the entire mixed request.

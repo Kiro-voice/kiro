@@ -6,7 +6,8 @@ Times are stored in UTC.
 
 from datetime import datetime, timezone
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -66,9 +67,20 @@ class Sale(Base):
     item: Mapped[Item] = relationship()
     customer: Mapped[Customer | None] = relationship()
 
-    @property
+    # Null allocations identify older rows; their single payment_mode remains authoritative.
+    discount_paise: Mapped[int] = mapped_column(default=0, server_default="0")
+    cash_paise: Mapped[int | None]
+    upi_paise: Mapped[int | None]
+
+    @hybrid_property
     def total(self) -> float:
-        return self.quantity * self.price_each
+        return self.quantity * self.price_each - self.discount_paise / 100
+
+    def paid_by(self, mode: str) -> float:
+        allocation = self.cash_paise if mode == "cash" else self.upi_paise
+        if allocation is not None:
+            return allocation / 100
+        return self.total - self.udhaar_amount if self.payment_mode == mode else 0
 
 
 class UdhaarEntry(Base):
@@ -85,3 +97,39 @@ class UdhaarEntry(Base):
     created_at: Mapped[datetime] = mapped_column(default=now)
     customer: Mapped[Customer] = relationship()
     sale: Mapped[Sale | None] = relationship()
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(primary_key=True)
+    description: Mapped[str] = mapped_column(String(200))
+    amount_paise: Mapped[int]
+    payment_mode: Mapped[str] = mapped_column(String(8))
+    created_at: Mapped[datetime] = mapped_column(default=now)
+
+
+class LedgerDraft(Base):
+    """Pending proposals and an idempotent journal of committed/undone transactions.
+
+    Payloads are validated in Python, never interpreted as executable instructions.
+    Existing ledger rows stay in their original tables.
+    """
+    __tablename__ = "ledger_drafts"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(64), unique=True)
+    conversation: Mapped[str] = mapped_column(String(64), index=True)
+    turn: Mapped[str] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    payload: Mapped[str] = mapped_column(Text)
+    snapshot: Mapped[str] = mapped_column(Text)
+    result: Mapped[str | None] = mapped_column(Text)
+    readback: Mapped[str] = mapped_column(Text)
+    readback_turn: Mapped[str] = mapped_column(String(64))
+    delivered: Mapped[bool] = mapped_column(default=False)
+    auto_committed: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    expires_at: Mapped[datetime]
+    committed_at: Mapped[datetime | None]
+    expanded: Mapped[bool] = mapped_column(default=True)

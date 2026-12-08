@@ -9,3 +9,5 @@ __pycache__/
 .DS_Store
 .vscode/
 data/voice/
+data/memory/
+data/logs/

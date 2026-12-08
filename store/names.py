@@ -49,3 +49,10 @@ def best_match(spoken: str, saved: dict[str, object]) -> object | None:
 def close_names(spoken: str, names: list[str], above: float = 0.5) -> list[str]:
     """Names that look a bit like the spoken one (not enough to be the same), to mention when asking."""
     return [n for n in names if above <= similarity(spoken, n) < SAME_ABOVE]
+
+
+def mentioned(text: str, name: str) -> bool:
+    """Match a named entity against short spans, using the same multilingual aliases as lookups."""
+    words = text.split()
+    return any(similarity(" ".join(words[start:end]), name) >= SAME_ABOVE
+               for start in range(len(words)) for end in range(start + 1, min(len(words), start + 4) + 1))

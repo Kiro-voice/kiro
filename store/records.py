@@ -6,13 +6,16 @@ Money is in rupees.
 """
 
 from datetime import datetime, time as day_start
+from decimal import Decimal
+from math import isfinite
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
 from store.database import Session
-from store.models import Customer, Item, Sale, StockEntry, UdhaarEntry
+from store.models import Customer, Expense, Item, Sale, StockEntry, UdhaarEntry
 from store.names import best_match, close_names
+from store.customers import resolve_customer
 from voice.config import settings
 
 SHOP_TIME = ZoneInfo("Asia/Kolkata")
@@ -57,12 +60,13 @@ def refresh_udhaar(session, customer: Customer) -> float:
     session.flush()
     entries = session.scalars(select(UdhaarEntry).where(UdhaarEntry.customer_id == customer.id)
                               .order_by(UdhaarEntry.created_at, UdhaarEntry.id)).all()
-    balance = 0.0
+    balance = Decimal("0")
     for entry in entries:
-        balance += entry.amount if entry.kind == "given" else -entry.amount
-        entry.balance_after = balance
-    customer.udhaar_balance = balance
-    return balance
+        amount = Decimal(str(entry.amount))
+        balance += amount if entry.kind == "given" else -amount
+        entry.balance_after = float(balance)
+    customer.udhaar_balance = float(balance)
+    return float(balance)
 
 
 def set_sale_udhaar(session, sale: Sale, amount: float) -> None:
@@ -115,6 +119,8 @@ def item_info(item: Item) -> dict:
 # ---------- saving ----------
 
 def stock_in(item: str, quantity: float, double_checked: bool = False) -> dict:
+    if not isfinite(quantity) or quantity <= 0:
+        return {"status": "not_saved", "reason": "Quantity must be positive and finite"}
     with Session() as session:
         found = find_item(session, item)
         if found is None:
@@ -137,6 +143,10 @@ def record_sale(item: str, quantity: float, payment_mode: str = "cash", udhaar_a
     """payment_mode udhaar with no udhaar_amount puts the whole total on udhaar. With an udhaar_amount, only that part
     is udhaar and the rest counts as paid by payment_mode (cash unless upi). The udhaar goes into the customer's
     account in the same step."""
+    if not isfinite(quantity) or quantity <= 0 or (price_each is not None and (not isfinite(price_each) or price_each <= 0)):
+        return {"status": "not_saved", "reason": "Quantity and unit price must be positive and finite"}
+    if udhaar_amount is not None and (not isfinite(udhaar_amount) or udhaar_amount < 0):
+        return {"status": "not_saved", "reason": "Udhaar amount must be nonnegative and finite"}
     if payment_mode not in PAYMENT_MODES:
         return {"status": "not_saved", "reason": f"payment_mode must be one of {', '.join(PAYMENT_MODES)}"}
     if (payment_mode == "udhaar" or udhaar_amount) and not customer:
@@ -151,8 +161,10 @@ def record_sale(item: str, quantity: float, payment_mode: str = "cash", udhaar_a
             buyer = find_customer(session, customer)
             if buyer is None:
                 return unknown_customer(session, customer)
-        price = price_each or found.price
+        price = found.price if price_each is None else price_each
         total = quantity * price
+        if not isfinite(price) or price <= 0 or not isfinite(total):
+            return {"status": "not_saved", "reason": "Selling price and total must be positive and finite"}
         udhaar = total if payment_mode == "udhaar" and udhaar_amount is None else (udhaar_amount or 0)
         if udhaar > total:
             return {"status": "not_saved", "reason": "udhaar_more_than_total", "total": num(total),
@@ -182,6 +194,8 @@ def record_sale(item: str, quantity: float, payment_mode: str = "cash", udhaar_a
 
 
 def add_udhaar(customer: str, amount: float) -> dict:
+    if not isfinite(amount) or amount <= 0:
+        return {"status": "not_saved", "reason": "Amount must be positive and finite"}
     with Session() as session:
         found = find_customer(session, customer)
         if found is None:
@@ -195,6 +209,8 @@ def add_udhaar(customer: str, amount: float) -> dict:
 
 
 def udhaar_paid(customer: str, amount: float) -> dict:
+    if not isfinite(amount) or amount <= 0:
+        return {"status": "not_saved", "reason": "Amount must be positive and finite"}
     with Session() as session:
         found = find_customer(session, customer)
         if found is None:
@@ -209,6 +225,8 @@ def udhaar_paid(customer: str, amount: float) -> dict:
 
 
 def add_customer(name: str) -> dict:
+    if not name.strip():
+        return {"status": "not_saved", "reason": "Customer name is required"}
     with Session() as session:
         existing = find_customer(session, name)
         if existing:
@@ -220,6 +238,8 @@ def add_customer(name: str) -> dict:
 
 
 def add_item(name: str, name_en: str, unit: str, price: float) -> dict:
+    if not all(value.strip() for value in (name, name_en, unit)) or not isfinite(price) or price <= 0:
+        return {"status": "not_saved", "reason": "Provide item names, unit and a positive finite price"}
     with Session() as session:
         existing = find_item(session, name) or find_item(session, name_en)
         if existing:
@@ -233,6 +253,8 @@ def add_item(name: str, name_en: str, unit: str, price: float) -> dict:
 
 
 def update_price(item: str, new_price: float) -> dict:
+    if not isfinite(new_price) or new_price <= 0:
+        return {"status": "not_saved", "reason": "Price must be positive and finite"}
     with Session() as session:
         found = find_item(session, item)
         if found is None:
@@ -244,60 +266,117 @@ def update_price(item: str, new_price: float) -> dict:
                 "old_price": num(old_price), "new_price": num(new_price)}
 
 
-ENTRY_KINDS = {"sale": Sale, "stock": StockEntry, "udhaar": UdhaarEntry}
+ENTRY_KINDS = {"sale": Sale, "stock": StockEntry, "udhaar": UdhaarEntry, "expense": Expense}
 
 
-def correct_entry(entry_id: str, new_value: float) -> dict:
-    """new_value is the right quantity (sale, stock) or amount (udhaar); 0 removes the entry.
-    A sale and the udhaar it created stay in step: fixing or removing one fixes the other."""
-    kind, _, number = entry_id.partition("-")
-    if kind not in ENTRY_KINDS or not number.isdigit():
-        return {"status": "not_found", "reason": f"{entry_id} isn't an entry id (they look like sale-12, stock-5, udhaar-3)"}
+def correct_payment_mode(entry_id: str, payment_mode: str) -> dict:
     with Session() as session:
-        entry = session.get(ENTRY_KINDS[kind], int(number))
-        if entry is None:
-            return {"status": "not_found", "reason": f"there is no entry {entry_id}"}
-        result = {"status": "saved", "type": "correction", "entry_id": entry_id, "removed": new_value == 0}
-        customer = None
-        if kind == "udhaar":
-            customer, sale = entry.customer, entry.sale
-            if sale is not None and new_value > sale.total:
-                return {"status": "not_saved", "reason": "udhaar_more_than_sale_total", "sale": f"sale-{sale.id}",
-                        "sale_total": num(sale.total), "next": "Ask the shopkeeper what he meant."}
-            result |= {"customer": customer.name, "udhaar_kind": entry.kind, "old_amount": num(entry.amount),
-                       "new_amount": num(new_value)}
-            if sale is not None:
-                set_sale_udhaar(session, sale, new_value)
-                result["sale"] = f"sale-{sale.id}"
-            elif new_value == 0:
-                session.delete(entry)
-            else:
-                entry.amount = new_value
-        else:
-            item = entry.item
-            before = item.stock
-            item.stock += (new_value - entry.quantity) if kind == "stock" else (entry.quantity - new_value)
-            result |= {"entry_type": "stock_in" if kind == "stock" else "sale", "item": item.name, "unit": item.unit,
-                       "old_quantity": num(entry.quantity), "new_quantity": num(new_value)}
-            old_total = entry.total if kind == "sale" else 0
-            entry.quantity = new_value
-            if kind == "sale" and entry.udhaar_amount:
-                customer = entry.customer
-                whole = entry.udhaar_amount >= old_total  # all on udhaar: the udhaar follows the new total
-                udhaar = entry.total if whole else min(entry.udhaar_amount, entry.total)
-                set_sale_udhaar(session, entry, udhaar)
-                result |= {"customer": customer.name, "udhaar_amount_now": num(udhaar)}
-            if new_value == 0:
-                session.delete(entry)
-        if customer is not None:
-            result["customer_owes_now"] = num(max(refresh_udhaar(session, customer), 0))
-        session.commit()
-        if kind != "udhaar":
-            result |= {"stock_now": num(item.stock), "alerts": stock_alerts(item, before)}
+        result = apply_payment_correction(session, entry_id, payment_mode)
+        if result["status"] == "saved":
+            session.commit()
         return result
 
 
+def apply_payment_correction(session, entry_id: str, payment_mode: str) -> dict:
+    kind, _, number = entry_id.partition("-")
+    if kind != "sale" or not number.isdigit() or payment_mode not in ("cash", "upi"):
+        return {"status": "not_saved", "reason": "Provide a sale ID and cash or upi"}
+    sale = session.get(Sale, int(number))
+    if sale is None or sale.payment_mode not in ("cash", "upi"):
+        return {"status": "not_saved", "reason": "Only existing cash/UPI sales can switch payment mode; credit conversion needs clarification"}
+    old_mode = sale.payment_mode
+    sale.payment_mode = payment_mode
+    if sale.cash_paise is not None:
+        paid = round((sale.total - sale.udhaar_amount) * 100)
+        sale.cash_paise = paid if payment_mode == "cash" else 0
+        sale.upi_paise = paid if payment_mode == "upi" else 0
+    session.flush()
+    return {"status": "saved", "type": "payment_correction", "entry_id": entry_id,
+            "old_payment_mode": old_mode, "payment_mode": payment_mode,
+            "paid_amount": num(sale.total - sale.udhaar_amount)}
+
+
+def correct_entry(entry_id: str, new_value: float) -> dict:
+    with Session() as session:
+        result = apply_correction(session, entry_id, new_value)
+        if result["status"] == "saved":
+            session.commit()
+        return result
+
+
+def apply_correction(session, entry_id: str, new_value: float) -> dict:
+    """new_value is the right quantity (sale, stock) or amount (udhaar); 0 removes the entry.
+    A sale and the udhaar it created stay in step: fixing or removing one fixes the other."""
+    if not isfinite(new_value) or new_value < 0:
+        return {"status": "not_saved", "reason": "Correction must be nonnegative and finite"}
+    kind, _, number = entry_id.partition("-")
+    if kind not in ENTRY_KINDS or not number.isdigit():
+        return {"status": "not_found", "reason": f"{entry_id} isn't an entry id (they look like sale-12, stock-5, udhaar-3)"}
+    entry = session.get(ENTRY_KINDS[kind], int(number))
+    if entry is None:
+        return {"status": "not_found", "reason": f"there is no entry {entry_id}"}
+    result = {"status": "saved", "type": "correction", "entry_id": entry_id, "removed": new_value == 0}
+    if kind == "expense":
+        paise = Decimal(str(new_value)) * 100
+        if paise != paise.to_integral_value():
+            return {"status": "not_saved", "reason": "Expense must have at most two decimal places"}
+        result |= {"entry_type": "expense", "description": entry.description,
+                   "old_amount": num(entry.amount_paise / 100), "new_amount": num(new_value)}
+        if new_value == 0:
+            session.delete(entry)
+        else:
+            entry.amount_paise = int(paise)
+        session.flush()
+        return result
+    if kind == "sale" and entry.cash_paise is not None and (entry.discount_paise or entry.payment_mode == "split"):
+        return {"status": "not_saved", "reason": "Split/discount bill corrections need the complete revised bill"}
+    if kind == "udhaar" and entry.sale is not None and entry.sale.cash_paise is not None:
+        return {"status": "not_saved", "reason": "Linked bill credit needs the complete revised bill"}
+    customer = None
+    if kind == "udhaar":
+        customer, sale = entry.customer, entry.sale
+        if sale is not None and new_value > sale.total:
+            return {"status": "not_saved", "reason": "udhaar_more_than_sale_total", "sale": f"sale-{sale.id}",
+                    "sale_total": num(sale.total), "next": "Ask the shopkeeper what he meant."}
+        result |= {"customer": customer.name, "udhaar_kind": entry.kind, "old_amount": num(entry.amount),
+                   "new_amount": num(new_value)}
+        if sale is not None:
+            set_sale_udhaar(session, sale, new_value)
+            result["sale"] = f"sale-{sale.id}"
+        elif new_value == 0:
+            session.delete(entry)
+        else:
+            entry.amount = new_value
+    else:
+        item = entry.item
+        before = item.stock
+        item.stock += (new_value - entry.quantity) if kind == "stock" else (entry.quantity - new_value)
+        result |= {"entry_type": "stock_in" if kind == "stock" else "sale", "item": item.name, "unit": item.unit,
+                   "old_quantity": num(entry.quantity), "new_quantity": num(new_value)}
+        old_total = entry.total if kind == "sale" else 0
+        entry.quantity = new_value
+        if kind == "sale" and entry.udhaar_amount:
+            customer = entry.customer
+            whole = entry.udhaar_amount >= old_total  # all on udhaar: the udhaar follows the new total
+            udhaar = entry.total if whole else min(entry.udhaar_amount, entry.total)
+            set_sale_udhaar(session, entry, udhaar)
+            result |= {"customer": customer.name, "udhaar_amount_now": num(udhaar)}
+        if new_value == 0:
+            session.delete(entry)
+    if kind == "sale" and entry.cash_paise is not None:
+        paid = round((entry.total - entry.udhaar_amount) * 100)
+        entry.cash_paise = paid if entry.payment_mode == "cash" else 0
+        entry.upi_paise = paid if entry.payment_mode == "upi" else 0
+    if customer is not None:
+        result["customer_owes_now"] = num(max(refresh_udhaar(session, customer), 0))
+    session.flush()
+    if kind != "udhaar":
+        result |= {"stock_now": num(item.stock), "alerts": stock_alerts(item, before)}
+    return result
+
+
 # ---------- reading ----------
+
 
 def check_stock(item: str | None = None) -> dict:
     with Session() as session:
@@ -323,9 +402,9 @@ def restock_list() -> dict:
 def udhaar_list(customer: str | None = None) -> dict:
     with Session() as session:
         if customer:
-            found = find_customer(session, customer)
-            if found is None:
-                return {**unknown_customer(session, customer), "status": "not_found"}
+            found, error = resolve_customer(session, customer)
+            if error:
+                return error | ({"question": f"{customer} नाम का कोई ग्राहक नहीं मिला।"} if error["reason"] == "unknown_customer" else {})
             return {"status": "ok", "customer": found.name, "owes": num(max(found.udhaar_balance, 0))}
         owing = [(c.name, c.udhaar_balance) for c in session.scalars(select(Customer)).all()]
         owing = sorted([(name, b) for name, b in owing if b > 0], key=lambda x: -x[1])
@@ -368,8 +447,8 @@ def today_summary() -> dict:
             "status": "ok",
             "sales_count": len(sales),
             "sales_total": num(sum(s.total for s in sales)),
-            "sales_by_payment_mode": {"cash": num(sum(s.total - s.udhaar_amount for s in sales if s.payment_mode == "cash")),
-                                      "upi": num(sum(s.total - s.udhaar_amount for s in sales if s.payment_mode == "upi")),
+            "sales_by_payment_mode": {"cash": num(sum(s.paid_by("cash") for s in sales)),
+                                      "upi": num(sum(s.paid_by("upi") for s in sales)),
                                       "udhaar": num(sum(s.udhaar_amount for s in sales))},
             "sold": [{"item": name, "unit": unit, "quantity": num(q), "total": num(t)} for (name, unit), (q, t) in sold.items()],
             "stock_in": [{"item": e.item.name, "unit": e.item.unit, "quantity": num(e.quantity)} for e in stock_ins],
@@ -406,7 +485,7 @@ def dashboard() -> dict:
         ledger = session.scalars(select(UdhaarEntry).order_by(UdhaarEntry.created_at.desc(), UdhaarEntry.id.desc())
                                 .limit(40)).all()
         low = [i for i in items if i.stock < i.low_stock_limit]
-        paid = lambda mode: num(sum(s.total - s.udhaar_amount for s in sales if s.payment_mode == mode))
+        paid = lambda mode: num(sum(s.paid_by(mode) for s in sales))
         return {
             "today": {"sales_total": num(sum(s.total for s in sales)), "sales_count": len(sales),
                       "cash": paid("cash"), "upi": paid("upi"), "udhaar": num(sum(s.udhaar_amount for s in sales))},
