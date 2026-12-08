@@ -18,9 +18,16 @@ def local_whisper_available() -> bool:
     return mlx_whisper is not None and platform.system() == "Darwin" and platform.machine() == "arm64"
 
 
+def words_after_greeting(text: str) -> list[str]:
+    words = [word for part in text.lower().split() if (word := part.strip(".,:;!?।\"'“”"))]
+    while len(words) > 1 and words[0] in {"hey", "hi", "हे", "हेय", "हाय", "हाई"}:
+        words = words[1:]
+    return words
+
+
 def find_wake_word(text: str) -> str | None:
-    """Returns the wake word if the first word, or the first two words joined ("ki rau"), is one. Else None."""
-    words = [w.strip(".,!?।\"'") for w in text.lower().split()]
+    """Match a leading wake word, optionally after hey/hi, including split spellings like 'ki rau'."""
+    words = words_after_greeting(text)
     for candidate in words[:1] + ["".join(words[:2])]:
         if candidate in settings["wake_words"]:
             return candidate
@@ -29,7 +36,7 @@ def find_wake_word(text: str) -> str | None:
 
 def only_wake_word(text: str) -> bool:
     """True if nothing but the wake word was said ("कीरो", "Kiro, kiro"): the sentence hasn't started yet."""
-    words = [w for w in (w.strip(".,!?।\"'") for w in text.lower().split()) if w]
+    words = words_after_greeting(text)
     while words:
         if words[0] in settings["wake_words"]:
             words = words[1:]

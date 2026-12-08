@@ -1,26 +1,19 @@
-import importlib
-import os
 import unittest
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
 
+from voice import pipeline
+from voice.vad import Speech
 from voice.config import settings
-from voice.denoise import MODEL_PATH
 
 
-@unittest.skipUnless(Path(MODEL_PATH).is_file(), "Download the GTCRN model to run pipeline tests")
 class PipelineDenoisingTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # Turn prediction is unrelated to these audio-path tests; do not load its model or touch shop data.
-        with patch.dict(os.environ, {"DATABASE_URL": "sqlite:///:memory:"}), patch("voice.turn.TurnDetector"):
-            cls.module = importlib.import_module("voice.pipeline")
-
     def setUp(self):
-        with patch.dict(settings, {"noise_suppression": "gtcrn"}):
-            self.pipeline = self.module.VoicePipeline()
+        with patch.dict(settings, {"noise_suppression": "gtcrn"}), \
+                patch.object(pipeline, "get_turn_detector", return_value=Mock()), \
+                patch.object(pipeline, "Denoiser"), patch.object(pipeline, "SpeechDetector"):
+            self.pipeline = pipeline.VoicePipeline()
         self.pipeline.denoiser = Mock()
         self.pipeline.detector = Mock(speaking=False)
         self.pipeline.detector.feed.return_value = []
@@ -38,7 +31,7 @@ class PipelineDenoisingTests(unittest.TestCase):
         tail = np.ones(100, dtype=np.float32)
         self.pipeline.holding = True
         self.pipeline.denoiser.flush.return_value = tail
-        self.pipeline.detector.feed.return_value = [tail]
+        self.pipeline.detector.feed.return_value = [Speech(0, tail)]
 
         def handle(sentence):
             self.assertTrue(self.pipeline.holding)
@@ -62,9 +55,12 @@ class PipelineDenoisingTests(unittest.TestCase):
         self.pipeline.denoiser.reset.assert_called_once()
 
     def test_browser_mode_does_not_construct_gtcrn(self):
-        with patch.dict(settings, {"noise_suppression": "browser"}), patch.object(self.module, "Denoiser") as denoiser:
-            pipeline = self.module.VoicePipeline()
-        self.assertIsNone(pipeline.denoiser)
+        with patch.dict(settings, {"noise_suppression": "browser"}), \
+                patch.object(pipeline, "Denoiser") as denoiser, \
+                patch.object(pipeline, "get_turn_detector", return_value=Mock()), \
+                patch.object(pipeline, "SpeechDetector"):
+            voice = pipeline.VoicePipeline()
+        self.assertIsNone(voice.denoiser)
         denoiser.assert_not_called()
 
 

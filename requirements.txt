@@ -24,6 +24,7 @@ SQLAlchemy==2.1.9
 mlx-whisper==0.4.3; sys_platform == "darwin" and platform_machine == "arm64"
 
 # Models (not installed by pip, kept in models/):
+#   models/voxlock/{voxlock_enroll,voxlock_chunk_int8}.onnx from https://github.com/arbazsiddiqui/voxlock/releases/tag/sherpa-onnx-models
 #   models/gtcrn/gtcrn_simple.onnx from https://github.com/k2-fsa/sherpa-onnx/releases/download/speech-enhancement-models/gtcrn_simple.onnx
 #   models/silero_vad.onnx  from https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx
 #   models/indic-smart-turn/indic-smart-turn-<turn_model>.onnx  from https://huggingface.co/adimyth/indic-smart-turn

@@ -20,6 +20,16 @@ RUN mkdir -p models/gtcrn models/indic-smart-turn data \
  && (curl -fsSL -o /tmp/turn.onnx https://huggingface.co/adimyth/indic-smart-turn/resolve/main/indic-smart-turn-${TURN_MODEL}.onnx \
      && mv /tmp/turn.onnx models/indic-smart-turn/indic-smart-turn-${TURN_MODEL}.onnx || echo "could not download the turn model: voice will be off")
 
+RUN mkdir -p models/voxlock \
+ && for model in voxlock_enroll voxlock_chunk_int8; do \
+      (curl -fsSL -o /tmp/${model}.onnx https://github.com/arbazsiddiqui/voxlock/releases/download/sherpa-onnx-models/${model}.onnx \
+       && mv /tmp/${model}.onnx models/voxlock/${model}.onnx || echo "could not download ${model}: voice will be off"); \
+    done
+
+RUN mkdir -p models/speaker \
+ && (curl -fsSL -o /tmp/speaker.onnx https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx \
+     && mv /tmp/speaker.onnx models/speaker/3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx || echo "could not download CAM++: disable speaker_verification to listen without it")
+
 COPY . .
 
 # The database lives in /app/data (a Docker volume in docker-compose.yml), so it survives restarts.

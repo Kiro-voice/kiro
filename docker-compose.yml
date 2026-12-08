@@ -16,6 +16,7 @@ services:
         required: false
     volumes:
       - kiro-data:/app/data  # the shop's database; delete the volume to start again from the demo data
+      - ./data/voice:/app/data/voice  # UI saves private enrollment here; not included in the image
     restart: unless-stopped
 
 volumes:

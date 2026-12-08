@@ -14,8 +14,8 @@ wake_words: [kiro, kero, kirau, hero, कीरो, किरो, वीरो, 
 wake_check_seconds: 3
 
 # Silence that ends a piece of speech; the turn model then checks if the speaker has finished.
-# 0.2 s is what Pipecat recommends with Smart Turn (it matches the model's training data).
-pause_seconds: 0.2
+# Shared by all cleanup modes. A longer pause avoids splitting brief hesitations, but delays processing.
+pause_seconds: 0.5
 
 # Turn model file: base-fp32, base-int8, tiny-fp32 or tiny-int8 (in models/indic-smart-turn/)
 turn_model: base-fp32
@@ -37,9 +37,13 @@ listen_until_silence_seconds: 15
 local_whisper_model: mlx-community/whisper-small-mlx
 groq_model: whisper-large-v3-turbo
 
-# Noise reduction: gtcrn (streaming model on the server) or browser
-# Browser echo cancellation stays on with either option.
-noise_suppression: gtcrn
+# Noise reduction: auto (VoxLock after enrollment, otherwise GTCRN), gtcrn, or browser.
+# Browser echo cancellation stays on in every mode.
+noise_suppression: auto
+speaker_reference: data/voice/owner_reference.wav
+# Optional check after VoxLock and VAD, before sending audio to Sarvam.
+speaker_verification: true
+speaker_match_threshold: 0.40
 
 # Models the agent runs on, best first. If one fails (daily limit reached, a broken tool call, any error),
 # the same call goes straight to the next one. Providers: groq (GROQ_API_KEY), sarvam (SARVAM_API_KEY, paid).

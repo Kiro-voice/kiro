@@ -16,14 +16,18 @@ from pathlib import Path
 
 import numpy as np
 from dotenv import load_dotenv
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
 from agent.graph import ranked as agent_models
 from agent.reply import reply_to_turn
 from store import records
-from voice.config import settings
+from voice.config import audio_mode, settings
 from voice.denoise import MODEL_PATH as GTCRN_MODEL_PATH
+from voice.enrollment import MIN_SPEECH_SECONDS, RECORDING_SECONDS, enroll
+from voice.extract import ENROLL_MODEL_PATH, CHUNK_MODEL_PATH
+from voice.pipeline import VoicePipeline
+from voice.speaker import MODEL_PATH as SPEAKER_MODEL_PATH
 from voice.tts import MODEL as TTS_MODEL, SPEAKER as TTS_SPEAKER
 
 load_dotenv()
@@ -41,16 +45,18 @@ def voice_missing() -> list[str]:
     for path in ("models/silero_vad.onnx", f"models/indic-smart-turn/indic-smart-turn-{settings['turn_model']}.onnx"):
         if not Path(path).exists():
             missing.append(f"model file {path}")
-    if settings["noise_suppression"] == "gtcrn" and not Path(GTCRN_MODEL_PATH).is_file():
+    mode = audio_mode()
+    if mode == "voxlock":
+        paths = [ENROLL_MODEL_PATH, CHUNK_MODEL_PATH, settings["speaker_reference"]]
+        if settings["speaker_verification"]:
+            paths += [SPEAKER_MODEL_PATH, GTCRN_MODEL_PATH]
+        for path in paths:
+            if not Path(path).is_file():
+                missing.append(f"owner filter file {path}")
+    elif mode == "gtcrn" and not Path(GTCRN_MODEL_PATH).is_file():
         missing.append(f"model file {GTCRN_MODEL_PATH}")
     return missing
 
-
-VOICE_MISSING = voice_missing()
-if not VOICE_MISSING:
-    from voice.pipeline import VoicePipeline  # loads the silence and turn models
-else:
-    print("voice is off, missing:", "; ".join(VOICE_MISSING))
 
 app = FastAPI()
 
@@ -66,20 +72,39 @@ async def always_fresh(request, call_next):
 @app.get("/settings")
 def page_settings():
     """Settings the page needs before it opens the mic."""
+    missing = voice_missing()
     return {
-        "noise_suppression": settings["noise_suppression"],
+        "noise_suppression": audio_mode(),
+        "speaker_verification": settings["speaker_verification"] and audio_mode() == "voxlock",
+        "voice_enrolled": Path(settings["speaker_reference"]).is_file(),
+        "enrollment_seconds": RECORDING_SECONDS,
+        "enrollment_min_speech_seconds": MIN_SPEECH_SECONDS,
         "stt_provider": settings["stt_provider"],
         "wake_word_mode": settings["wake_word_mode"],
         "turn_model": settings["turn_model"],
+        "turn_finished_above": settings["turn_finished_above"],
         "agent_model": (agent_models or settings["agent_models"])[0]["model"],
         "agent_models": [m["model"] for m in (agent_models or settings["agent_models"])],
         "stt_model": "saaras:v4",
         "tts_model": f"{TTS_MODEL} · {TTS_SPEAKER}",
         "instant_replies_on": settings["instant_replies_on"],
         "interrupting_on": True,  # say "Kiro" or hold Space while kiro speaks
-        "voice_ready": not VOICE_MISSING,
-        "voice_missing": VOICE_MISSING,
+        "voice_ready": not missing,
+        "voice_missing": missing,
     }
+
+
+@app.post("/voice/enroll")
+def enroll_voice(body: bytes = Body(media_type="application/octet-stream")):
+    if not Path("models/silero_vad.onnx").is_file():
+        raise HTTPException(503, "The speech-detection model is missing. Install the voice models first.")
+    try:
+        seconds = enroll(body)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    except OSError as error:
+        raise HTTPException(500, "Could not save your voice recording.") from error
+    return {"enrolled": True, "speech_seconds": round(seconds, 2)}
 
 
 @app.get("/dashboard")
@@ -97,11 +122,12 @@ async def listen(ws: WebSocket):
     and {"type": "interrupt"} when Space is pressed while kiro speaks. An interrupt cancels the reply being made.
     """
     await ws.accept()
-    if VOICE_MISSING:
-        await ws.send_json({"type": "log", "at": 0, "stage": "error", "message": f"voice is off, missing: {'; '.join(VOICE_MISSING)}"})
+    missing = voice_missing()
+    if missing:
+        await ws.send_json({"type": "log", "at": 0, "stage": "error", "message": f"voice is off, missing: {'; '.join(missing)}"})
         await ws.close()
         return
-    pipeline = VoicePipeline()
+    pipeline = VoicePipeline(capture_audio=ws.query_params.get("capture_audio") == "1")
     turns = asyncio.Queue()  # finished turns waiting for a reply
     conversation = str(uuid.uuid4())  # one chat history per connection; Stop and Start begins a new one
     replying = {"task": None}  # the reply being made right now, so an interrupt can cancel it
@@ -145,7 +171,7 @@ async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, r
     """
     async def send_reply(turn):
         async for event in reply_to_turn(turn["text"], turn["at"], conversation):
-            await ws.send_json(event)
+            await ws.send_json({**event, "clip_id": turn.get("clip_id")})
 
     while True:
         turn = await turns.get()
@@ -155,12 +181,12 @@ async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, r
         except asyncio.CancelledError:
             if asyncio.current_task().cancelling():  # the connection closed: stop answering altogether
                 raise
-            await ws.send_json({"type": "log", "at": turn["at"], "stage": "interrupt", "message": "reply cancelled"})
+            await ws.send_json({"type": "log", "at": turn["at"], "stage": "interrupt", "message": "reply cancelled", "clip_id": turn.get("clip_id")})
         except Exception as error:  # keep answering later turns, and show what went wrong
-            await ws.send_json({"type": "log", "at": turn["at"], "stage": "error", "message": f"reply failed: {error!r}"})
+            await ws.send_json({"type": "log", "at": turn["at"], "stage": "error", "message": f"reply failed: {error!r}", "clip_id": turn.get("clip_id")})
         finally:
             replying["task"] = None
-        await ws.send_json({"type": "reply_end"})
+        await ws.send_json({"type": "reply_end", "clip_id": turn.get("clip_id")})
 
 
 app.mount("/", StaticFiles(directory="web", html=True), name="web")

@@ -4,6 +4,8 @@ Uses indic-smart-turn (Pipecat Smart Turn v3 retrained on Indian languages):
 https://huggingface.co/adimyth/indic-smart-turn
 """
 
+from functools import cache
+
 import numpy as np
 import onnxruntime as ort
 from transformers import WhisperFeatureExtractor
@@ -12,6 +14,17 @@ from voice.audio import SAMPLE_RATE
 from voice.config import settings
 
 SECONDS = 8  # the model only looks at the last 8 seconds of the turn
+
+
+@cache
+def get_turn_detector():
+    """Load the shared model on first use, so importing the pipeline needs no model files."""
+    return TurnDetector()
+
+
+def prepare_audio(audio: np.ndarray) -> np.ndarray:
+    size = SECONDS * SAMPLE_RATE
+    return audio[-size:] if len(audio) > size else np.pad(audio, (size - len(audio), 0))
 
 
 class TurnDetector:
@@ -27,7 +40,7 @@ class TurnDetector:
     def finished_chance(self, audio: np.ndarray) -> float:
         """Takes the whole turn's audio (16 kHz float32). Returns 0 to 1: how likely the speaker has finished."""
         size = SECONDS * SAMPLE_RATE
-        audio = audio[-size:] if len(audio) > size else np.pad(audio, (size - len(audio), 0))  # silence goes in front
+        audio = prepare_audio(audio)
         features = self.features(
             audio,
             sampling_rate=SAMPLE_RATE,
