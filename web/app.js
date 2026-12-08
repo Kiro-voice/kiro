@@ -9,6 +9,8 @@ import {
   LoaderCircle, MessageSquare, Mic, MicOff, Package, PackageX, RefreshCw, Terminal, Users, Volume2, Wallet, X,
 } from "https://esm.sh/lucide-react@0.468.0?deps=react@18.3.1";
 import { VoiceConnection, chime } from "./voice.js";
+import { Enrollment } from "./enrollment.js";
+import { StepInspection, useInspection } from "./inspection.js";
 
 const html = htm.bind(React.createElement);
 const short = (model) => model.split("/").pop();
@@ -17,7 +19,11 @@ const rupees = (n) => `₹${Number(n).toLocaleString("en-IN")}`;
 // ---------------------------------------------------------------- pipeline steps
 
 const STEPS = [
+  { key: "cleanup", title: (s) => s?.noise_suppression === "voxlock" ? "Voice isolation" : "Noise reduction", color: "var(--teal)", icon: AudioLines,
+    tech: (s) => ({ voxlock: "VoxLock", gtcrn: "GTCRN", browser: "Browser cleanup" })[s.noise_suppression] },
   { key: "silence", title: "Silence detector", color: "var(--purple)", icon: AudioLines, tech: () => "Silero VAD" },
+  { key: "verification", title: "Owner verification", color: "var(--teal)", icon: Users,
+    tech: (s) => s.speaker_verification ? "CAM++" : "Off" },
   { key: "stt", title: "Speech to text", color: "var(--orange)", icon: FileText, tech: (s) => `Sarvam ${s.stt_model}` },
   { key: "wake", title: "Wake word", color: "var(--blue)", icon: Ear, tech: () => "“Kiro” in the transcript" },
   { key: "turn", title: "Turn detector", color: "var(--yellow)", icon: Hourglass, tech: (s) => `indic-smart-turn ${s.turn_model}` },
@@ -27,7 +33,9 @@ const STEPS = [
 const STATE_LABEL = { idle: "waiting", active: "working", done: "done", wait: "waiting", skip: "skipped", fail: "stopped" };
 
 const freshPipeline = () => ({
+  cleanup: { state: "idle", detail: "Waiting for microphone audio" },
   silence: { state: "idle", detail: "Waiting for speech" },
+  verification: { state: "idle", detail: "Checks the complete speech clip before transcription" },
   stt: { state: "idle", detail: "Each piece of speech is transcribed" },
   wake: { state: "idle", detail: "Say “Kiro”, or hold Space" },
   turn: { state: "idle", detail: "Decides when you've finished" },
@@ -42,6 +50,17 @@ const ms = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
 // Each server event moves the steps along.
 function step(p, event) {
   const set = (key, change) => ({ ...p, [key]: { ...p[key], ...change } });
+  if (event.type === "inspection") {
+    const result = event.result;
+    let detail = result.transcript || result.reason || result.action || result.error || result.decision;
+    if (event.stage === "cleanup") detail = `${event.model} output ready`;
+    if (event.stage === "silence") detail = `${result.speech_seconds.toFixed(2)}s of speech selected`;
+    if (event.stage === "verification" && result.score != null) detail = `${result.reason} · ${result.score.toFixed(2)} / ${result.threshold.toFixed(2)}`;
+    const next = set(event.stage, { state: event.state, detail, model: event.model,
+      meta: event.elapsed_ms !== undefined ? ms(event.elapsed_ms) : undefined });
+    return event.stage === "turn" ? { ...next, chance: result.probability ?? null } : next;
+  }
+  if (event.type === "model") return set("agent", { model: event.model });
   if (event.type === "transcript") return set("stt", { state: "done", detail: `“${event.text}”` });
   if (event.type === "turn") {
     return { ...p, turn: { ...p.turn, state: "done" }, agent: { state: "active", detail: "Thinking…" },
@@ -155,15 +174,25 @@ function App() {
   const [dbVersion, setDbVersion] = useState(0);       // goes up whenever kiro saves something
   const [notice, setNotice] = useState("");             // short hint, e.g. Space pressed with the mic off
   const [showLog, setShowLog] = useState(false);
+  const [enrolling, setEnrolling] = useState(false);
+  const [captureAudio, setCaptureAudio] = useState(true);
+  const inspection = useInspection(captureAudio, settings?.tts_model);
 
   const connection = useRef(null);
   const runningNow = useRef(false);
   const voiceOffNow = useRef(false); // no API keys or model files on the server: the mic can't be used
+  const enrollingNow = useRef(false);
   const lastAt = useRef(0); // stream time of the latest server event, for browser log lines
 
-  useEffect(() => {
-    fetch("/settings").then((r) => r.json()).then((s) => { voiceOffNow.current = !s.voice_ready; setSettings(s); });
+  const refreshSettings = useCallback(async () => {
+    const response = await fetch("/settings");
+    if (!response.ok) throw new Error("Could not load voice settings.");
+    const current = await response.json();
+    voiceOffNow.current = !current.voice_ready;
+    setSettings(current);
+    return current;
   }, []);
+  useEffect(() => { refreshSettings().catch((e) => setNotice(e.message)); }, [refreshSettings]);
   const voiceOff = settings && !settings.voice_ready;
   useEffect(() => {
     const onHash = () => setTab(location.hash === "#dashboard" ? "dashboard" : "assistant");
@@ -185,6 +214,7 @@ function App() {
     };
     const down = (e) => {
       if (e.code !== "Space") return;
+      if (enrollingNow.current) return;
       e.preventDefault();
       if (e.repeat || held) return;
       if (!runningNow.current) {
@@ -199,7 +229,7 @@ function App() {
     };
     const up = (e) => {
       if (e.code !== "Space") return;
-      e.preventDefault();
+      if (!enrollingNow.current) e.preventDefault();
       release();
     };
     window.addEventListener("keydown", down, true);
@@ -215,6 +245,7 @@ function App() {
   const addLog = (entry) => setLogs((l) => [entry, ...l].slice(0, 600));
 
   function handle(event) {
+    inspection.receive(event);
     if (event.at !== undefined) lastAt.current = event.at;
     setPipeline((p) => step(p, event));
     switch (event.type) {
@@ -259,6 +290,10 @@ function App() {
   }
 
   async function start() {
+    const current = await refreshSettings();
+    if (!current.voice_ready) { setNotice(current.voice_missing.join(" · ")); return; }
+    document.querySelectorAll("audio").forEach((player) => player.pause());
+    inspection.reset();
     setChat([]); setHearing([]); setLogs([]); setAwake(false); setThinking(false); setPipeline(freshPipeline());
     connection.current = new VoiceConnection({
       onEvent: handle,
@@ -270,19 +305,31 @@ function App() {
       onBrowserLog: (message) => addLog({ at: lastAt.current, stage: "browser", message }),
       onClose: stop,
     });
-    await connection.current.start(settings.noise_suppression);
+    await connection.current.start(current.noise_suppression, captureAudio);
     runningNow.current = true;
     setRunning(true);
   }
 
   function stop() {
+    inspection.finishAudio();
     connection.current?.stop();
     connection.current = null;
     runningNow.current = false;
     setRunning(false); setSpeaking(false); setHolding(false); setThinking(false); setAwake(false); setLevel(0);
   }
 
-  const toggle = (e) => { e.currentTarget.blur(); running ? stop() : start(); };
+  const toggle = async (e) => {
+    e.currentTarget.blur();
+    try { running ? stop() : await start(); }
+    catch (error) { stop(); setNotice(error.message); }
+  };
+  function openEnrollment() {
+    document.querySelectorAll("audio").forEach((player) => player.pause());
+    stop(); enrollingNow.current = true; setEnrolling(true);
+  }
+  function closeEnrollment() {
+    enrollingNow.current = false; setEnrolling(false);
+  }
   const status = voiceOff ? ["Voice is off", "off"]
     : !running ? ["Mic off", "off"]
     : speaking ? ["Kiro is speaking", "speaking"]
@@ -302,7 +349,7 @@ function App() {
         <div class="header-right">
           <span class=${`pill ${status[1]}`}><span class="dot"></span>${status[0]}</span>
           ${tab === "dashboard" && html`
-            <button class=${`mini-mic ${running ? "on" : ""}`} disabled=${!settings || voiceOff} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}>
+            <button class=${`mini-mic ${running ? "on" : ""}`} disabled=${!settings || voiceOff || enrolling} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}>
               <${running ? Mic : MicOff} size=${16} />
             </button>`}
         </div>
@@ -315,7 +362,7 @@ function App() {
               <button
                 class=${`mic ${running ? "on" : ""} ${holding ? "holding" : ""} ${speaking ? "speaking" : ""}`}
                 style=${running && !speaking ? { boxShadow: `0 0 0 ${6 + level * 26}px var(--ring)` } : {}}
-                disabled=${!settings || voiceOff} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}
+                disabled=${!settings || voiceOff || enrolling} onClick=${toggle} title=${running ? "Stop listening" : "Start listening"}
               >
                 <${running ? Mic : MicOff} size=${34} strokeWidth=${1.8} />
               </button>
@@ -328,14 +375,21 @@ function App() {
                   : html`${running ? "Click the mic to stop" : "Click the mic to start"} · <${Keyboard} size=${13} /> Hold <kbd>Space</kbd> to talk without “Kiro”`}</span>`}
               </div>
             </section>
+            <div class="voice-setup">
+              <span>${settings?.voice_enrolled ? "Your voice is saved" : "Set up your voice to reduce background voices"}</span>
+              <button onClick=${openEnrollment} disabled=${!settings}>${settings?.voice_enrolled ? "Record again" : "Set up my voice"}</button>
+            </div>
             <${Conversation} chat=${chat} hearing=${hearing} thinking=${thinking} />
           </div>
-          <${Pipeline} pipeline=${pipeline} settings=${settings} level=${level} running=${running} speaking=${speaking} onShowLog=${() => setShowLog(true)} />
+          <${Pipeline} pipeline=${pipeline} settings=${settings} level=${level} running=${running} speaking=${speaking}
+            inspection=${inspection} captureAudio=${captureAudio} onCaptureAudio=${setCaptureAudio} onPreview=${stop} onShowLog=${() => setShowLog(true)} />
         </div>` : html`<${Dashboard} dbVersion=${dbVersion} />`}
 
       <${AnimatePresence}>
         ${showLog && html`<${RawLog} key="log" logs=${logs} onClose=${() => setShowLog(false)} />`}
       <//>
+      ${enrolling && html`<${Enrollment} seconds=${settings.enrollment_seconds} minimumSpeechSeconds=${settings.enrollment_min_speech_seconds} enrolled=${settings.voice_enrolled}
+        onSaved=${async () => { await refreshSettings(); setNotice("Voice saved. Ready to listen."); }} onClose=${closeEnrollment} />`}
     </div>
   `;
 }
@@ -365,13 +419,24 @@ function Conversation({ chat, hearing, thinking }) {
   `;
 }
 
-function Pipeline({ pipeline, settings, level, running, speaking, onShowLog }) {
+function Pipeline({ pipeline, settings, level, running, speaking, inspection, captureAudio, onCaptureAudio, onPreview, onShowLog }) {
   return html`
     <section class="panel pipeline-panel">
       <div class="panel-head">
         <${AudioLines} size=${16} /> How kiro hears and answers
         <span class="grow"></span>
         <button class="ghost" onClick=${onShowLog}><${Terminal} size=${13} /> Raw log</button>
+      </div>
+      <div class="inspection-toolbar">
+        <label><input type="checkbox" checked=${captureAudio} disabled=${running} onChange=${(e) => onCaptureAudio(e.target.checked)} /> Audio previews</label>
+        ${inspection.clips.length > 0 && html`<label>Inspect speech
+          <select value=${inspection.selectedId && inspection.clips.some((c) => String(c.id) === inspection.selectedId) ? inspection.selectedId : ""}
+            onChange=${(e) => inspection.setSelectedId(e.target.value)}>
+            <option value="">Latest completed clip</option>
+            ${inspection.clips.map((clip) => html`<option key=${clip.id} value=${String(clip.id)}>Clip ${clip.id} · ${(clip.stages.silence?.result.speech_seconds || 0).toFixed(1)}s</option>`)}
+          </select>
+        </label>`}
+        <span>Last 5 clips stay in this browser. Playing a preview stops listening.</span>
       </div>
       <div class="stages">
         ${STEPS.map((s, i) => {
@@ -381,12 +446,12 @@ function Pipeline({ pipeline, settings, level, running, speaking, onShowLog }) {
           const next = STEPS[i + 1] && pipeline[STEPS[i + 1].key].state;
           const flowing = state === "done" && (next === "active" || next === "wait");
           return html`
-            <div key=${s.key} class=${`stage ${state} ${flowing ? "flow" : ""}`} style=${{ "--c": s.color }}>
+            <div key=${s.key} data-stage=${s.key} class=${`stage ${state} ${flowing ? "flow" : ""}`} style=${{ "--c": s.color }}>
               <div class="node"><${s.icon} size=${19} /></div>
               <div class="stage-body">
                 <div class="stage-top">
-                  <span class="stage-title">${s.title}</span>
-                  <span class="stage-tech">${settings ? s.tech(settings) : ""}</span>
+                  <span class="stage-title">${typeof s.title === "function" ? s.title(settings) : s.title}</span>
+                  <span class="stage-tech">${data.model || (settings ? s.tech(settings) : "")}</span>
                   ${s.key === "agent" && pipeline.backup && html`<span class="badge">backup: ${pipeline.backup}</span>`}
                   ${s.key === "agent" && pipeline.readback && html`<span class="badge teal">1 model call</span>`}
                   <span class="stage-state">${STATE_LABEL[state]}</span>
@@ -399,7 +464,7 @@ function Pipeline({ pipeline, settings, level, running, speaking, onShowLog }) {
                     <//>
                   <//>
                   ${s.key === "turn" && pipeline.chance !== null && html`
-                    <span class="gauge" title="finished chance (line: 0.5 = finished)"><b style=${{ width: `${pipeline.chance * 100}%` }}></b><i style=${{ left: "50%" }}></i></span>
+                    <span class="gauge" title=${`Finished threshold: ${settings.turn_finished_above}`}><b style=${{ width: `${pipeline.chance * 100}%` }}></b><i style=${{ left: `${settings.turn_finished_above * 100}%` }}></i></span>
                     <span class="meta">${pipeline.chance.toFixed(2)}</span>`}
                   ${data.meta && html`<span class="meta">${data.meta}</span>`}
                 </div>
@@ -409,6 +474,7 @@ function Pipeline({ pipeline, settings, level, running, speaking, onShowLog }) {
                       ${pipeline.tools.map((t, j) => html`<${ToolCard} key=${`${t.name}-${j}`} call=${t} />`)}
                     <//>
                   </div>`}
+                <${StepInspection} clip=${inspection.selected} stage=${s.key} onPreview=${onPreview} />
               </div>
             </div>`;
         })}

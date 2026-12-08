@@ -46,6 +46,7 @@ class TurnReply:
         self.reply_started = False   # first sentence of the agent's reply sent to the voice
         self.first_audio = False
         self.backup_logged = False    # the backup model answered (logged once per turn)
+        self.answered_model = None
         self.spoken = set()           # sentences already said this turn
         self.hold_until = 0.0         # the real reply waits until this time (set after an instant reply)
 
@@ -65,6 +66,9 @@ class TurnReply:
                     if not isinstance(chunk, AIMessageChunk):
                         await self.log("agent", "saved; read-back made from the saved result (no second model call)")
                     answered_by = chunk.response_metadata.get("model_name")
+                    if answered_by and answered_by != self.answered_model:
+                        self.answered_model = answered_by
+                        await self.events.put({"type": "model", "at": self.at, "model": answered_by})
                     if answered_by and answered_by != MAIN_MODEL and not self.backup_logged:
                         self.backup_logged = True
                         await self.log("agent", f"main model failed; backup model {answered_by} answered")

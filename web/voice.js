@@ -17,8 +17,8 @@ export class VoiceConnection {
     this.muted = false;       // after an interrupt: drop the stopped reply's leftover audio until the next turn
   }
 
-  async start(noiseSuppression) {
-    const browserCleans = noiseSuppression === "browser"; // otherwise server-side GTCRN does it
+  async start(noiseSuppression, captureAudio = false) {
+    const browserCleans = noiseSuppression === "browser"; // otherwise the server cleans it
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -32,8 +32,12 @@ export class VoiceConnection {
     await this.mic.audioWorklet.addModule("mic-worklet.js");
     const capture = new AudioWorkletNode(this.mic, "mic-capture");
     this.mic.createMediaStreamSource(this.stream).connect(capture);
+    const mute = this.mic.createGain();
+    mute.gain.value = 0;
+    capture.connect(mute); mute.connect(this.mic.destination);
 
-    this.socket = new WebSocket(`ws://${location.host}/listen`);
+    const protocol = location.protocol === "https:" ? "wss" : "ws";
+    this.socket = new WebSocket(`${protocol}://${location.host}/listen?capture_audio=${captureAudio ? 1 : 0}`);
     this.socket.onmessage = (msg) => this.handle(JSON.parse(msg.data));
     this.socket.onclose = () => this.on.onClose();
 
@@ -76,7 +80,7 @@ export class VoiceConnection {
   }
 
   stop() {
-    if (this.socket) this.socket.onclose = null;
+    if (this.socket) { this.socket.onclose = null; this.socket.onmessage = null; }
     this.socket?.close();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.mic?.close();
