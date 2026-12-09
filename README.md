@@ -30,7 +30,8 @@ for about 20 seconds; choose whichever language you normally use. Listen back an
 six seconds of detected speech; the reference stays locally in `data/voice/owner_reference.wav`.
 
 `noise_suppression` is the only mode setting: `auto` uses VoxLock after enrollment and GTCRN before it;
-`gtcrn` always uses GTCRN; `browser` always uses browser cleanup. Start a new listening session after enrolling.
+`gtcrn` always uses GTCRN; `browser` always uses browser cleanup. **Delete voice** removes the reference, and a
+running session switches to GTCRN on its next chunk of audio; saving a voice switches it back the same way.
 Server cleanup happens before Silero VAD. Browser echo cancellation stays on in every mode.
 
 With VoxLock, `speaker_verification: true` adds a local CAM++ owner check before Sarvam; set it to `false`
@@ -109,6 +110,8 @@ Reply lines without words are skipped, and repeated sentences are not spoken twi
 ### Dashboard
 A live dashboard shows today's sales and how they were paid, pending udhaar, stock with low items highlighted, and
 the udhaar history. It updates on its own after every save.
+It also shows kiro's memory (reply language, shop facts, open loops), entries waiting for the owner's yes,
+expenses, stock deliveries, and a journal of every money or stock request with what happened to it.
 
 ## Setup
 

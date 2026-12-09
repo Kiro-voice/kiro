@@ -12,6 +12,9 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ, {'DATABASE_URL': 'sqlite:///:memory:'}):
             cls.reply = importlib.import_module('agent.reply')
 
+    def setUp(self):  # not the language saved in data/memory
+        self.enterContext(patch.object(self.reply.language, 'current', return_value='hi-IN'))
+
     async def test_routing_tools_usage_and_final_speech_are_forwarded_without_intermediate_text(self):
         async def stream(*args, **kwargs):
             yield {'type':'route','model':'sarvam-prism','specialists':['reports'],'probabilities':{'reports':.95},'uncertain':False,'elapsed_ms':50,'input_tokens':100}

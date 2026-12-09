@@ -45,6 +45,15 @@ class EnrollmentApiTests(unittest.TestCase):
         self.assertEqual(after['enrollment_seconds'], 20)
         self.assertEqual(after['enrollment_min_speech_seconds'], 6)
 
+    def test_deleting_the_voice_changes_settings_back_to_gtcrn(self):
+        self.reference.write_bytes(b'saved')
+        self.assertEqual(self.client.get('/settings').json()['noise_suppression'], 'voxlock')
+        self.assertEqual(self.client.delete('/voice/enroll').json(), {'enrolled': False, 'deleted': True})
+        after = self.client.get('/settings').json()
+        self.assertFalse(after['voice_enrolled'])
+        self.assertEqual(after['noise_suppression'], 'gtcrn')
+        self.assertFalse(self.reference.exists())
+
     def test_invalid_recording_returns_actionable_error_without_creating_reference(self):
         response = self.client.post('/voice/enroll', content=b'x', headers={'Content-Type': 'application/octet-stream'})
         self.assertEqual(response.status_code, 400)

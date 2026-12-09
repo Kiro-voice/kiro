@@ -25,6 +25,7 @@ import time
 
 import numpy as np
 
+from voice import enrollment
 from voice.audio import SAMPLE_RATE, to_wav, with_lead_in
 from voice.config import audio_mode, settings
 from voice.denoise import Denoiser
@@ -56,14 +57,8 @@ class VoicePipeline:
     def __init__(self, capture_audio: bool = False):
         self.inspection = Inspection(capture_audio)
         self.turn_detector = get_turn_detector()
-        self.noise_suppression = audio_mode()
-        if self.noise_suppression == "voxlock":
-            self.denoiser = SpeakerExtractor(settings["speaker_reference"])
-        else:
-            self.denoiser = Denoiser() if self.noise_suppression == "gtcrn" else None
+        self.set_up_cleanup()
         self.detector = SpeechDetector()
-        self.verifier = (SpeakerVerifier(settings["speaker_reference"], settings["speaker_match_threshold"])
-                         if self.noise_suppression == "voxlock" and settings["speaker_verification"] else None)
         self.audio_seconds = 0.0    # mic audio duration; used as the clock
         self.window_ends_at = None  # None means the window is closed
         self.was_speaking = False
@@ -76,6 +71,18 @@ class VoicePipeline:
         self.kiro_speaking = False    # kiro's reply is playing on the page: only listen for "Kiro"
         if WAKE_MODE == "local":
             warm_up()
+
+    def set_up_cleanup(self):
+        """VoxLock and the owner check need the saved voice; without one, GTCRN. Done again whenever the voice is
+        saved or deleted, so the change applies without restarting the mic."""
+        self.voice_version = enrollment.version
+        self.noise_suppression = audio_mode()
+        if self.noise_suppression == "voxlock":
+            self.denoiser = SpeakerExtractor(settings["speaker_reference"])
+        else:
+            self.denoiser = Denoiser() if self.noise_suppression == "gtcrn" else None
+        self.verifier = (SpeakerVerifier(settings["speaker_reference"], settings["speaker_match_threshold"])
+                         if self.noise_suppression == "voxlock" and settings["speaker_verification"] else None)
 
     def startup_events(self) -> list[dict]:
         wake_model = settings["local_whisper_model"] if WAKE_MODE == "local" else CLOUD_WAKE_MODELS[WAKE_MODE]
@@ -109,6 +116,11 @@ class VoicePipeline:
 
     def feed(self, samples: np.ndarray) -> list[dict]:
         """Takes 16 kHz float32 mic audio. Returns events for the page."""
+        switched = []
+        if self.voice_version != enrollment.version:  # the owner's voice was saved or deleted while listening
+            self.set_up_cleanup()
+            switched.append(self.log("startup", f"saved voice changed: noise suppression now {self.noise_suppression_label()}, "
+                                                f"owner verification {'CAM++' if self.verifier else 'off'}"))
         self.audio_seconds += len(samples) / SAMPLE_RATE
         original = samples
         start = time.perf_counter()
@@ -116,7 +128,7 @@ class VoicePipeline:
             samples = self.denoiser.clean(samples)
         self.inspection.feed(original, samples, time.perf_counter() - start)
         sentences = self.detector.feed(samples)
-        events = []
+        events = switched
 
         if self.detector.speaking != self.was_speaking:
             self.was_speaking = self.detector.speaking

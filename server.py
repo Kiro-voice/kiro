@@ -19,12 +19,13 @@ from dotenv import load_dotenv
 from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 
+from agent import language, memory
 from agent.graph import ranked as agent_models
 from agent.reply import reply_to_turn
 from store import records
 from voice.config import audio_mode, settings
 from voice.denoise import MODEL_PATH as GTCRN_MODEL_PATH
-from voice.enrollment import MIN_SPEECH_SECONDS, RECORDING_SECONDS, enroll
+from voice.enrollment import MIN_SPEECH_SECONDS, RECORDING_SECONDS, enroll, forget
 from voice.extract import ENROLL_MODEL_PATH, CHUNK_MODEL_PATH
 from voice.pipeline import VoicePipeline
 from voice.speaker import MODEL_PATH as SPEAKER_MODEL_PATH
@@ -108,10 +109,24 @@ def enroll_voice(body: bytes = Body(media_type="application/octet-stream")):
     return {"enrolled": True, "speech_seconds": round(seconds, 2)}
 
 
+@app.delete("/voice/enroll")
+def delete_voice():
+    """Forget the owner's voice; listening switches to GTCRN, even mid-session."""
+    try:
+        deleted = forget()
+    except OSError as error:
+        raise HTTPException(500, "Could not delete the saved voice.") from error
+    return {"enrolled": False, "deleted": deleted}
+
+
 @app.get("/dashboard")
 def dashboard_data():
-    """Today's totals, stock, today's sales and udhaar, for the dashboard tab."""
-    return records.dashboard()
+    """The shop's records and kiro's memory, for the dashboard tab."""
+    try:
+        notes = {"facts": memory.read("shop_profile"), "open_loops": memory.read("open_loops"), "error": None}
+    except ValueError as error:  # a hand-edited memory file shouldn't hide the shop's records
+        notes = {"facts": [], "open_loops": [], "error": str(error)}
+    return {**records.dashboard(), "memory": {**notes, "reply_language": language.NAMES[language.current()]}}
 
 
 @app.websocket("/listen")

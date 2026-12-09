@@ -38,6 +38,27 @@ class ExtractionPipelineTests(unittest.TestCase):
             self.assertTrue(any('no enrolled owner reference' in e['message'] for e in voice.startup_events()))
         extractor.assert_not_called()
 
+    def test_deleting_the_voice_switches_a_running_session_to_gtcrn(self):
+        with tempfile.TemporaryDirectory() as folder:
+            reference = Path(folder) / 'owner.wav'
+            reference.write_bytes(b'saved')
+            with patch.dict(settings, {'noise_suppression': 'auto', 'speaker_reference': str(reference), 'speaker_verification': True}), \
+                    patch.object(pipeline, 'get_turn_detector', return_value=Mock()), \
+                    patch.object(pipeline, 'Denoiser') as denoiser, \
+                    patch.object(pipeline, 'SpeakerExtractor'), patch.object(pipeline, 'SpeakerVerifier'), \
+                    patch.object(pipeline, 'SpeechDetector') as vad:
+                vad.return_value.feed.return_value = []
+                vad.return_value.speaking = False
+                voice = pipeline.VoicePipeline()
+                self.assertEqual(voice.noise_suppression, 'voxlock')
+                self.assertTrue(pipeline.enrollment.forget())
+                events = voice.feed(np.zeros(1600, dtype=np.float32))
+            self.assertEqual(voice.noise_suppression, 'gtcrn')
+            self.assertIs(voice.denoiser, denoiser.return_value)
+            self.assertIsNone(voice.verifier)
+            self.assertIn('noise suppression now GTCRN', events[0]['message'])
+            self.assertFalse(reference.exists())
+
 
 class VerificationPipelineTests(unittest.TestCase):
     def setUp(self):

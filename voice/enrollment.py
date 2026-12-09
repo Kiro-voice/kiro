@@ -1,4 +1,7 @@
-"""Create the local VoxLock reference from a guided microphone recording."""
+"""Create the local VoxLock reference from a guided microphone recording, or delete it.
+
+Listening sessions already running switch over on their next chunk of audio (voice/pipeline.py watches version):
+VoxLock and the owner check with a saved voice, GTCRN without one."""
 
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -12,6 +15,7 @@ from voice.vad import SpeechDetector
 RECORDING_SECONDS = 20
 MIN_SPEECH_SECONDS = 6
 MAX_RECORDING_SECONDS = 25
+version = 0  # goes up whenever the saved voice changes
 
 
 def enroll(pcm: bytes) -> float:
@@ -39,4 +43,19 @@ def enroll(pcm: bytes) -> float:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+    changed()
     return len(speech) / SAMPLE_RATE
+
+
+def forget() -> bool:
+    """Delete the saved voice. Returns whether there was one."""
+    path = Path(settings["speaker_reference"])
+    existed = path.is_file()
+    path.unlink(missing_ok=True)
+    changed()
+    return existed
+
+
+def changed():
+    global version
+    version += 1

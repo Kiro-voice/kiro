@@ -5,8 +5,9 @@ import { createRoot } from "https://esm.sh/react-dom@18.3.1/client?deps=react@18
 import htm from "https://esm.sh/htm@3.1.1";
 import { AnimatePresence, motion } from "https://esm.sh/framer-motion@11.11.17?deps=react@18.3.1,react-dom@18.3.1";
 import {
-  AudioLines, Bot, BookOpen, CircleAlert, CircleCheck, Ear, FileText, Hourglass, IndianRupee, Keyboard, LayoutDashboard,
-  LoaderCircle, MessageSquare, Mic, MicOff, Package, PackageX, RefreshCw, Terminal, Users, Volume2, Wallet, X,
+  AudioLines, Bot, BookOpen, Brain, CircleAlert, CircleCheck, ClipboardCheck, Ear, FileText, Hourglass, IndianRupee, Keyboard,
+  Languages, LayoutDashboard, LoaderCircle, MessageSquare, Mic, MicOff, Package, PackageX, Receipt, RefreshCw, ScrollText,
+  Terminal, Truck, Users, Volume2, Wallet, X,
 } from "https://esm.sh/lucide-react@0.468.0?deps=react@18.3.1";
 import { VoiceConnection, chime } from "./voice.js";
 import { Enrollment } from "./enrollment.js";
@@ -31,6 +32,8 @@ const STEPS = [
   { key: "agent", title: "Kiro agent", color: "var(--pink)", icon: Bot, tech: (s) => s.agent_models.map(short).join(" → ") },
   { key: "voice", title: "Reply", color: "var(--green)", icon: Volume2, tech: (s) => `Sarvam ${s.tts_model}` },
 ];
+const LANGUAGE_NAMES = { "en-IN": "English", "bn-IN": "Bengali", "kn-IN": "Kannada", "ta-IN": "Tamil", "te-IN": "Telugu",
+  "ml-IN": "Malayalam", "mr-IN": "Marathi", "gu-IN": "Gujarati", "pa-IN": "Punjabi", "od-IN": "Odia" };
 const STATE_LABEL = { idle: "waiting", active: "working", done: "done", wait: "waiting", skip: "skipped", fail: "stopped" };
 
 const freshPipeline = () => ({
@@ -43,7 +46,7 @@ const freshPipeline = () => ({
   router: { state: "idle", detail: "Chooses the specialists needed for your request" },
   agent: { state: "idle", detail: "Understands the sentence and calls tools" },
   voice: { state: "idle", detail: "Speaks kiro's answer" },
-  tools: [], backup: null, readback: false, chance: null,
+  tools: [], backup: null, readback: false, chance: null, translation: null,
 });
 
 const msAfter = (message) => message.match(/\((\d+) ms after the turn ended\)/)?.[1];
@@ -75,7 +78,7 @@ function step(p, event) {
   if (event.type === "turn") {
     return { ...p, turn: { ...p.turn, state: "done" }, router: { state: "active", detail: "Choosing specialists…" },
       agent: { state: "idle", detail: "Waiting for routing" },
-      voice: { state: "idle", detail: "Speaks kiro's answer" }, tools: [], backup: null, readback: false };
+      voice: { state: "idle", detail: "Speaks kiro's answer" }, tools: [], backup: null, readback: false, translation: null };
   }
   if (event.type === "tool") {
     let result;
@@ -160,6 +163,11 @@ function step(p, event) {
       if (m.startsWith("reply finished")) return set("agent", { state: "done" });
       return p;
     }
+    case "language": { // agent/reply.py: the Hindi reply translated into the owner's chosen language
+      const name = LANGUAGE_NAMES[m.split(":")[0]] || m.split(":")[0];
+      return { ...p, translation: m.includes("spoken in Hindi") ? { failed: true, text: `${name} failed: spoken in Hindi` }
+                                                                 : { failed: false, text: `Hindi → ${name}, numbers checked` } };
+    }
     case "error":
       return set("agent", { state: "fail", detail: m });
     default:
@@ -187,6 +195,7 @@ function App() {
   const [showLog, setShowLog] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
   const [captureAudio, setCaptureAudio] = useState(true);
+  const [confirmDelete, setConfirmDelete] = useState(false); // first click on "Delete voice" asks for a second
   const inspection = useInspection(captureAudio, settings?.tts_model);
 
   const connection = useRef(null);
@@ -358,6 +367,23 @@ function App() {
   function closeEnrollment() {
     enrollingNow.current = false; setEnrolling(false);
   }
+  // Deleting the voice doesn't stop the mic: the server switches the running session to GTCRN on its own.
+  async function deleteVoice() {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      setTimeout(() => setConfirmDelete(false), 4000);
+      return;
+    }
+    setConfirmDelete(false);
+    try {
+      const response = await fetch("/voice/enroll", { method: "DELETE" });
+      if (!response.ok) throw new Error((await response.json()).detail || "Could not delete the saved voice.");
+      await refreshSettings();
+      setNotice("Voice deleted. Background voices are no longer filtered; using GTCRN noise reduction.");
+    } catch (error) {
+      setNotice(error.message);
+    }
+  }
   const status = voiceOff ? ["Voice is off", "off"]
     : !running ? ["Mic off", "off"]
     : speaking ? ["Kiro is speaking", "speaking"]
@@ -405,7 +431,11 @@ function App() {
             </section>
             <div class="voice-setup">
               <span>${settings?.voice_enrolled ? "Your voice is saved" : "Set up your voice to reduce background voices"}</span>
-              <button onClick=${openEnrollment} disabled=${!settings}>${settings?.voice_enrolled ? "Record again" : "Set up my voice"}</button>
+              <span class="voice-actions">
+                <button onClick=${openEnrollment} disabled=${!settings}>${settings?.voice_enrolled ? "Record again" : "Set up my voice"}</button>
+                ${settings?.voice_enrolled && html`<button class=${`danger ${confirmDelete ? "confirm" : ""}`} onClick=${deleteVoice}>
+                  ${confirmDelete ? "Click again to delete" : "Delete voice"}</button>`}
+              </span>
             </div>
             <${Conversation} chat=${chat} hearing=${hearing} thinking=${thinking} />
           </div>
@@ -482,6 +512,7 @@ function Pipeline({ pipeline, settings, level, running, speaking, inspection, ca
                   <span class="stage-tech">${data.model || (settings ? s.tech(settings) : "")}</span>
                   ${s.key === "agent" && pipeline.backup && html`<span class="badge">backup: ${pipeline.backup}</span>`}
                   ${s.key === "agent" && pipeline.readback && html`<span class="badge teal">1 model call</span>`}
+                  ${s.key === "voice" && pipeline.translation && html`<span class=${`badge ${pipeline.translation.failed ? "" : "teal"}`}>${pipeline.translation.text}</span>`}
                   <span class="stage-state">${STATE_LABEL[state]}</span>
                 </div>
                 <div class="stage-detail">
@@ -610,6 +641,13 @@ function RawLog({ logs, onClose }) {
 
 // ---------------------------------------------------------------- dashboard
 
+// ledger_drafts: what each proposal was, and what happened to it
+const KIND = { bill: "Sale", delivery: "Stock in", credit: "Udhaar given", repayment: "Udhaar paid back", expense: "Expense",
+  correction: "Correction", price: "Price change", payment_correction: "Payment mode fix" };
+const DRAFT = { pending: "Waiting for yes", parked: "Parked (ruko)", committed: "Saved", undone: "Undone", expired: "Expired",
+  superseded: "Replaced", cancelled: "Cancelled", stale: "Records changed" };
+const when = (iso) => new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+
 function Dashboard({ dbVersion }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -681,11 +719,21 @@ function Dashboard({ dbVersion }) {
           <span class="kpi-value">${rupees(data.udhaar_pending)}</span>
           <span class="kpi-sub">${data.customers_owing} customer${data.customers_owing === 1 ? "" : "s"} owe money</span>
         </section>
+        <section class="panel kpi expense">
+          <span class="kpi-label"><${Receipt} size=${15} /> Expenses today</span>
+          <span class="kpi-value">${rupees(data.expenses_today)}</span>
+          <span class="kpi-sub">${data.expenses.length ? `latest: ${data.expenses[0].description}` : "None recorded"}</span>
+        </section>
         <section class="panel kpi low">
           <span class="kpi-label"><${PackageX} size=${15} /> Low stock</span>
           <span class="kpi-value">${data.low_stock.length}</span>
           <span class="kpi-sub">${data.low_stock.length ? data.low_stock.join(", ") : "Everything is stocked"}</span>
         </section>
+      </div>
+
+      <div class="grid2">
+        <${Waiting} drafts=${data.waiting} row=${row} />
+        <${Memory} memory=${data.memory} />
       </div>
 
       <div class="grid2">
@@ -773,8 +821,132 @@ function Dashboard({ dbVersion }) {
           </div>
         </section>
       </div>
+
+      <div class="grid2">
+        <section class="panel">
+          <div class="panel-head"><${Receipt} size=${16} /> Expenses <span class="grow"></span><span class="kpi-sub">latest first</span></div>
+          <div class="table-wrap short">
+            ${data.expenses.length === 0 ? html`<p class="empty">No expenses recorded yet.</p>` : html`
+              <table>
+                <thead><tr><th>When</th><th>For</th><th class="num">Amount</th><th>Paid</th></tr></thead>
+                <tbody>
+                  <${AnimatePresence} initial=${false}>
+                    ${data.expenses.map((e) => html`
+                      <${motion.tr} key=${e.id} ...${row}>
+                        <td class="mono">${e.time}</td>
+                        <td>${e.description}</td>
+                        <td class="num">${rupees(e.amount)}</td>
+                        <td><span class=${`tag ${e.payment_mode}`}>${PAY[e.payment_mode] || e.payment_mode}</span></td>
+                      <//>`)}
+                  <//>
+                </tbody>
+              </table>`}
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head"><${Truck} size=${16} /> Stock deliveries <span class="grow"></span><span class="kpi-sub">latest first</span></div>
+          <div class="table-wrap short">
+            ${data.deliveries.length === 0 ? html`<p class="empty">No deliveries recorded yet.</p>` : html`
+              <table>
+                <thead><tr><th>When</th><th>Item</th><th class="num">Came in</th></tr></thead>
+                <tbody>
+                  <${AnimatePresence} initial=${false}>
+                    ${data.deliveries.map((d) => html`
+                      <${motion.tr} key=${d.id} ...${row}>
+                        <td class="mono">${d.time}</td>
+                        <td>${d.item}<span class="en">${d.item_en}</span></td>
+                        <td class="num">${d.quantity} ${d.unit}</td>
+                      <//>`)}
+                  <//>
+                </tbody>
+              </table>`}
+          </div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head"><${ScrollText} size=${16} /> Transaction journal <span class="grow"></span>
+          <span class="kpi-sub">every money or stock request kiro handled, and what happened to it · latest first</span></div>
+        <div class="table-wrap">
+          ${data.journal.length === 0 ? html`<p class="empty">Nothing yet.</p>` : html`
+            <table>
+              <thead><tr><th>When</th><th>Kind</th><th>Kiro's read-back</th><th>Outcome</th><th>How</th><th>ID</th></tr></thead>
+              <tbody>
+                <${AnimatePresence} initial=${false}>
+                  ${data.journal.map((d) => html`
+                    <${motion.tr} key=${`${d.id}-${d.status}`} ...${row} class=${["committed", "undone"].includes(d.status) ? "" : "dim"}>
+                      <td class="mono">${d.time}</td>
+                      <td>${KIND[d.kind] || d.kind}</td>
+                      <td>${d.readback}</td>
+                      <td><span class=${`tag draft-${d.status}`}>${DRAFT[d.status] || d.status}</span></td>
+                      <td class="kpi-sub">${d.status === "committed" || d.status === "undone"
+                        ? (d.auto ? "saved straight away" : `after the owner's yes, ${d.committed}`) : html`<span class="empty">-</span>`}</td>
+                      <td class="mono kpi-sub">${d.id}</td>
+                    <//>`)}
+                <//>
+              </tbody>
+            </table>`}
+        </div>
+      </section>
     </div>
   `;
+}
+
+function Waiting({ drafts, row }) {
+  return html`
+    <section class=${`panel ${drafts.length ? "attention" : ""}`}>
+      <div class="panel-head"><${ClipboardCheck} size=${16} /> Waiting for the owner's yes <span class="grow"></span>
+        <span class="kpi-sub">read back, not saved yet</span></div>
+      ${drafts.length === 0 ? html`<p class="empty">Nothing waiting. Entries that need a check (big amounts, new customers, split payments) show up here until the owner says yes.</p>` : html`
+        <div class="cards">
+          <${AnimatePresence} initial=${false}>
+            ${drafts.map((d) => html`
+              <${motion.div} key=${d.id} class="card" ...${row}>
+                <div class="card-top">
+                  <span class="tag draft-pending">${KIND[d.kind] || d.kind}</span>
+                  <span class=${`tag draft-${d.status}`}>${DRAFT[d.status]}</span>
+                  <span class="grow"></span>
+                  <span class="kpi-sub">${d.expired ? "expired: dropped on the next turn" : `expires ${d.expires}`}</span>
+                </div>
+                <div class="card-text">${d.readback}</div>
+                <div class="kpi-sub mono">${d.time} · ${d.id}</div>
+              <//>`)}
+          <//>
+        </div>`}
+    </section>`;
+}
+
+function Memory({ memory }) {
+  const open = memory.open_loops.filter((l) => l.status === "open");
+  const resolved = memory.open_loops.filter((l) => l.status !== "open");
+  return html`
+    <section class="panel">
+      <div class="panel-head"><${Brain} size=${16} /> Kiro's memory <span class="grow"></span>
+        <span class="tag language"><${Languages} size=${12} /> Replies in ${memory.reply_language}</span></div>
+      ${memory.error && html`<p class="notice">${memory.error}</p>`}
+      <div class="memory">
+        <div>
+          <div class="memory-head">Shop facts <span class="kpi-sub">${memory.facts.length}</span></div>
+          ${memory.facts.length === 0 ? html`<p class="empty">Nothing yet. Try “याद रखना, रविवार को दुकान बंद रहती है”.</p>` :
+            memory.facts.map((f) => html`
+              <div class="note" key=${f.id}>
+                <b>${f.subject}</b><span>${f.text}</span>
+                <span class="kpi-sub">${when(f.updated_at || f.created_at)}${f.updated_at ? " · updated" : ""}</span>
+              </div>`)}
+        </div>
+        <div>
+          <div class="memory-head">Open loops <span class="kpi-sub">${open.length} open${resolved.length ? `, ${resolved.length} done` : ""}</span></div>
+          ${memory.open_loops.length === 0 ? html`<p class="empty">No follow-ups. Try “परसों MCD वाले आएंगे”.</p>` :
+            [...open, ...resolved].map((l) => html`
+              <div class=${`note ${l.status === "open" ? "" : "resolved"}`} key=${l.id}>
+                <b>${l.subject}</b><span>${l.text}</span>
+                ${l.resolution && html`<span class="resolution"><${CircleCheck} size=${12} /> ${l.resolution}</span>`}
+                <span class="kpi-sub">${when(l.created_at)}${l.status === "open" ? "" : " · done"}</span>
+              </div>`)}
+        </div>
+      </div>
+    </section>`;
 }
 
 createRoot(document.getElementById("root")).render(html`<${App} />`);

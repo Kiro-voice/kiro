@@ -9,7 +9,8 @@ import numpy as np
 from voice.audio import SAMPLE_RATE
 from voice.vad import Speech
 from voice.config import audio_mode, settings
-from voice.enrollment import enroll
+from voice import enrollment
+from voice.enrollment import enroll, forget
 
 
 class EnrollmentTests(unittest.TestCase):
@@ -31,6 +32,15 @@ class EnrollmentTests(unittest.TestCase):
             self.assertEqual(recording.getnframes(), 8 * SAMPLE_RATE)
         self.assertEqual(audio_mode(), 'voxlock')
         self.assertEqual(list(self.reference.parent.iterdir()), [self.reference])
+
+    def test_deleting_the_voice_returns_to_gtcrn(self):
+        self.reference.parent.mkdir(parents=True)
+        self.reference.write_bytes(b'saved')
+        before = enrollment.version
+        self.assertTrue(forget())
+        self.assertEqual(audio_mode(), 'gtcrn')
+        self.assertGreater(enrollment.version, before)
+        self.assertFalse(forget())
 
     def test_invalid_sizes_are_rejected_before_loading_a_model(self):
         for data in (b'', b'x', b'\0\0' * SAMPLE_RATE, b'\0\0' * SAMPLE_RATE * 26):

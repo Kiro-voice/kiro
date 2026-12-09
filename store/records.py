@@ -10,10 +10,10 @@ from decimal import Decimal
 from math import isfinite
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from store.database import Session
-from store.models import Customer, Expense, Item, Sale, StockEntry, UdhaarEntry
+from store.models import Customer, Expense, Item, LedgerDraft, Sale, StockEntry, UdhaarEntry
 from store.names import best_match, close_names
 from store.customers import resolve_customer
 from voice.config import settings
@@ -474,10 +474,27 @@ def shop_time(created_at: datetime, with_date: bool = False) -> str:
     return local.strftime("%d %b, %H:%M" if with_date else "%H:%M")
 
 
+def draft_row(draft: LedgerDraft) -> dict:
+    """One proposal or saved transaction, as kiro read it back."""
+    return {"id": draft.id[:8], "kind": draft.kind, "status": draft.status, "readback": draft.readback,
+            "auto": draft.auto_committed, "time": shop_time(draft.created_at, with_date=True),
+            "expires": shop_time(draft.expires_at), "expired": draft.expires_at < datetime.utcnow(),
+            "committed": shop_time(draft.committed_at) if draft.committed_at else None}
+
+
 def dashboard() -> dict:
-    """Everything the dashboard shows: today's totals, stock, today's sales, who owes udhaar, recent udhaar entries."""
+    """Everything the dashboard shows: today's totals, stock, today's sales, who owes udhaar, recent udhaar entries,
+    expenses, deliveries, proposals waiting for the owner's yes, and the journal of saved transactions."""
     with Session() as session:
         since = today_start_utc()
+        expenses = session.scalars(select(Expense).order_by(Expense.id.desc()).limit(30)).all()
+        expenses_today = session.scalar(select(func.coalesce(func.sum(Expense.amount_paise), 0))
+                                        .where(Expense.created_at >= since))
+        deliveries = session.scalars(select(StockEntry).order_by(StockEntry.id.desc()).limit(30)).all()
+        waiting = session.scalars(select(LedgerDraft).where(LedgerDraft.status.in_(("pending", "parked")))
+                                  .order_by(LedgerDraft.created_at.desc())).all()
+        journal = session.scalars(select(LedgerDraft).where(LedgerDraft.status.not_in(("pending", "parked")))
+                                  .order_by(LedgerDraft.created_at.desc()).limit(40)).all()
         items = session.scalars(select(Item).order_by(Item.name_en)).all()
         sales = session.scalars(select(Sale).where(Sale.created_at >= since).order_by(Sale.id.desc())).all()
         owing = session.scalars(select(Customer).where(Customer.udhaar_balance > 0)
@@ -504,4 +521,12 @@ def dashboard() -> dict:
                         "customer": e.customer_name, "kind": e.kind, "amount": num(e.amount),
                         "balance_after": num(e.balance_after), "sale": f"sale-{e.sale_id}" if e.sale_id else None}
                        for e in ledger],
+            "expenses_today": num(expenses_today / 100),
+            "expenses": [{"id": f"expense-{e.id}", "time": shop_time(e.created_at, with_date=True),
+                          "description": e.description, "amount": num(e.amount_paise / 100),
+                          "payment_mode": e.payment_mode} for e in expenses],
+            "deliveries": [{"id": f"stock-{d.id}", "time": shop_time(d.created_at, with_date=True), "item": d.item.name,
+                            "item_en": d.item.name_en, "quantity": num(d.quantity), "unit": d.item.unit} for d in deliveries],
+            "waiting": [draft_row(d) for d in waiting],
+            "journal": [draft_row(d) for d in journal],
         }
