@@ -375,7 +375,6 @@ def advance(state: State):
 def finish(state: State, config):
     # Without "Kiro" or the talk key, a sentence every specialist passed on wasn't for kiro: no "please say it clearly"
     if state.get("silent") or not state["answers"] and not state.get("addressed", True):
-        get_stream_writer()({"type": "ignored"})  # the listening window shouldn't count this turn (voice/pipeline.py)
         get_stream_writer()({"type": "answer", "text": ""})
         return
     if not state["answers"]:

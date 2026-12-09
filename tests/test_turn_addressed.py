@@ -33,17 +33,28 @@ class AddressedTurnTests(unittest.TestCase):
         self.assertFalse(self.turn('और 1 पारले-जी भी')['addressed'])  # the held key doesn't carry over to the next turn
 
     def test_speech_meant_for_someone_else_does_not_keep_the_window_open(self):
-        self.voice.detector.speaking = False
+        self.voice.detector.feed.return_value = []
+        silent = np.zeros(1600, dtype=np.float32)
+        with patch.dict(settings, {'listen_until_silence_seconds': 15}):
+            self.voice.open_window('kiro')                     # "Kiro" at 0s: no wake word needed until 15s
+            self.voice.detector.speaking = True
+            self.voice.audio_seconds = 9.9
+            self.voice.feed(silent)                            # someone talks to a customer around 10s
+            self.assertEqual(self.voice.window_ends_at, 15)    # held open while heard, but the count isn't restarted
+            self.voice.detector.speaking = False
+            self.voice.audio_seconds = 14.9
+            closed = self.voice.feed(silent)                   # no reply came, so at 15s "Kiro" is needed again
+            self.assertTrue(any(e['type'] == 'log' and e['message'].startswith('closed') for e in closed))
+            self.voice.window_ends_at, self.voice.kiro_speaking = 1, True
+            self.voice.audio_seconds = 20
+            self.voice.set_kiro_speaking(False)                # kiro's reply to a real request ends at 20s
+        self.assertEqual(self.voice.window_ends_at, 35)
+
+    def test_speech_past_the_count_keeps_the_window_open_until_it_ends(self):
         self.voice.detector.feed.return_value = []
         with patch.dict(settings, {'listen_until_silence_seconds': 15}):
-            self.voice.open_window('kiro')                     # "Kiro" at 0s: open until 15s of silence
-            self.voice.audio_seconds = 10
-            self.voice.keep_window_open()                      # someone talks at 10s: the server can't tell yet
-            self.assertEqual(self.voice.window_ends_at, 25)
-            events = self.voice.turn_ignored()                 # the agent: that was for a customer
-            self.assertEqual(self.voice.window_ends_at, 15)
-            self.assertEqual(events[0]['seconds_left'], 5)
-            self.voice.audio_seconds = 14.9
-            closed = self.voice.feed(np.zeros(1600, dtype=np.float32))  # 15s since "Kiro": the window closes
-        self.assertIsNone(self.voice.window_ends_at)
-        self.assertTrue(any(e['message'].startswith('closed') for e in closed if e['type'] == 'log'))
+            self.voice.open_window('kiro')
+            self.voice.detector.speaking = True
+            self.voice.audio_seconds = 15.9
+            self.voice.feed(np.zeros(1600, dtype=np.float32))  # still talking at 16s: not cut off mid-sentence
+        self.assertIsNotNone(self.voice.window_ends_at)

@@ -51,7 +51,8 @@ clips. Previews stay in the browser; playing one stops listening so it cannot be
 - **"Kiro" alone never sends an empty turn:** kiro waits up to 10 s for the sentence, so the agent is never called
   for nothing.
 - **Listening window:** after "Kiro" or a reply, no wake word is needed until `listen_until_silence_seconds` (15 s)
-  pass in silence; speaking restarts the count, except a sentence the agent finds was meant for someone else. The voice screen shows "Waiting for “Kiro”" or "Listening · no “Kiro”
+  pass, counted from "Kiro" or the end of kiro's last reply. Speech holds it open while it's heard but doesn't restart
+  the count, so a sentence meant for someone else (which gets no reply) doesn't keep kiro listening. The voice screen shows "Waiting for “Kiro”" or "Listening · no “Kiro”
   needed for 12s" with a bar that drains.
 
 ### Turn detection: knowing when you've finished talking

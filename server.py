@@ -152,7 +152,7 @@ async def listen(ws: WebSocket):
         await ws.close(code=1008, reason="Invalid conversation ID")
         return
     replying = {"task": None}  # the reply being made right now, so an interrupt can cancel it
-    answering = asyncio.create_task(answer_turns(ws, turns, conversation, replying, pipeline))
+    answering = asyncio.create_task(answer_turns(ws, turns, conversation, replying))
     for event in pipeline.startup_events():
         await ws.send_json(event)
     await ws.send_json(pipeline.log("startup", "interrupting kiro: on (say “Kiro” or hold Space while kiro speaks)"))
@@ -184,7 +184,7 @@ async def listen(ws: WebSocket):
         answering.cancel()
 
 
-async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, replying: dict, pipeline: VoicePipeline):
+async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, replying: dict):
     """Replies to turns one at a time, in the order they were spoken. Listening carries on meanwhile.
 
     Each reply streams out as it's made; "reply_end" tells the page that this turn's audio is complete.
@@ -193,9 +193,6 @@ async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, r
     async def send_reply(turn):
         async for event in reply_to_turn(turn["text"], turn["at"], conversation, turn.get("addressed", True)):
             await ws.send_json({**event, "clip_id": turn.get("clip_id")})
-            if event["type"] == "ignored":  # meant for someone else: it doesn't keep the listening window open
-                for window_event in pipeline.turn_ignored():
-                    await ws.send_json(window_event)
 
     while True:
         turn = await turns.get()

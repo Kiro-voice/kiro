@@ -347,22 +347,13 @@ class VoicePipeline:
             {"type": "wake", "seconds": None},  # no countdown on the page: the time restarts whenever you speak
         ]
 
-    def turn_ignored(self) -> list[dict]:
-        """The agent found the last turn was meant for someone else: its speech shouldn't have kept the window open.
-        The count goes back to running from when kiro was last involved; speech still going on keeps it open as usual."""
-        seconds = settings["listen_until_silence_seconds"]
-        if self.window_ends_at is None or seconds is None:
-            return []
-        self.window_ends_at = self.window_anchor + seconds
-        left = max(0.0, self.window_ends_at - self.audio_seconds)
-        return [{**self.log("window", f"that wasn't for kiro: {left:.0f}s left before the wake word is needed"),
-                 "seconds_left": round(left, 1)}]
-
     def keep_window_open(self):
-        """Restarts the silence count (if the window is open)."""
+        """The window closes `seconds` after kiro was last involved (the wake word, or the end of its reply). Speech, or a
+        turn still waiting for more, only holds it open meanwhile: a sentence meant for someone else gets no reply, so it
+        doesn't restart the count, while one meant for kiro does, when kiro's reply ends."""
         seconds = settings["listen_until_silence_seconds"]  # None: open until Stop
         if self.window_ends_at is not None and seconds is not None:
-            self.window_ends_at = self.audio_seconds + seconds
+            self.window_ends_at = max(self.window_anchor + seconds, self.audio_seconds + 0.5)
 
     def log(self, stage: str, message: str) -> dict:
         return {"type": "log", "at": round(self.audio_seconds, 1), "stage": stage, "message": message}

@@ -299,7 +299,6 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
             chat = await self.run_agent(['general'], {}, text='आपके बेटे की शादी कब है', turn='two', off_topic=True, addressed=False)
         model.assert_not_called()
         self.assertEqual([e['text'] for e in events + chat if e['type'] in ('say', 'answer')], ['', ''])
-        self.assertEqual(sum(e['type'] == 'ignored' for e in events + chat), 2)  # the window doesn't count them
         self.assertEqual(self.module.context.recent('test'), [])
         self.assertEqual(self.sale_count(), self.initial_sales)
 

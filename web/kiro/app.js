@@ -166,8 +166,8 @@ function renderMessages() {
   container.innerHTML = state.messages.length ? state.messages.map(message => `<article class="message ${message.who}${message.ignored ? ' ignored' : ''}"><small>${message.who === 'you' ? 'You' : 'Kiro'}${message.ignored ? ' · Not meant for Kiro, no reply' : ''}</small><p>${esc(message.text)}</p></article>`).join('') : '<p class="transcript-empty">Your conversation will appear here as you speak. A simple cash sale doesn’t need a customer name.</p>';
   if (nearBottom) container.scrollTop = container.scrollHeight;
 }
-// The listening window: after "Kiro" (or a reply) no wake word is needed until this many seconds pass in silence.
-// The server restarts the count whenever the owner speaks; the page mirrors it from the same events.
+// The listening window: after "Kiro" (or a reply) no wake word is needed until this many seconds pass.
+// Speech holds it open while it's heard but doesn't restart the count; the page mirrors the server's events.
 function restartWindow() {
   const seconds = state.settings?.listen_until_silence_seconds;
   state.windowEndsAt = seconds ? Date.now() + seconds * 1000 : null;
@@ -175,7 +175,8 @@ function restartWindow() {
 function windowLabel() {
   if (state.voiceHeard) return 'Listening · hearing you';
   if (!state.windowEndsAt) return 'Listening · no “Kiro” needed';
-  return `Listening · no “Kiro” needed for ${Math.max(0, Math.ceil((state.windowEndsAt - Date.now()) / 1000))}s`;
+  const left = Math.ceil((state.windowEndsAt - Date.now()) / 1000);
+  return left > 0 ? `Listening · no “Kiro” needed for ${left}s` : 'Listening'; // the window stays open until you stop
 }
 function renderWindowBar(mode) {
   const bar = document.querySelector('#window-bar');
@@ -193,13 +194,10 @@ function handleEvent(event) {
   if (event.type === 'wake') { state.awake = true; restartWindow(); }
   if (event.type === 'log' && event.stage === 'window') {
     if (event.message.startsWith('closed')) { state.awake = false; state.windowEndsAt = null; }
-    else if (event.seconds_left != null) state.windowEndsAt = Date.now() + event.seconds_left * 1000; // not for kiro: count resumes
-    else if (event.message.startsWith('open')) { state.awake = true; restartWindow(); }
+    // the count starts at "Kiro" or when kiro's reply ends; other speech only holds the window open while it's heard
+    else if (event.message.startsWith('opened') || event.message.startsWith('open after')) { state.awake = true; restartWindow(); }
   }
-  if (event.type === 'log' && event.stage === 'silence model') {
-    state.voiceHeard = event.message === 'voice detected';
-    if (!state.voiceHeard && state.awake) restartWindow();
-  }
+  if (event.type === 'log' && event.stage === 'silence model') state.voiceHeard = event.message === 'voice detected';
   if (event.type === 'transcript') { state.hearing = event.text; }
   if (event.type === 'turn') {
     state.messages.push({who:'you',text:event.text}); state.messages = state.messages.slice(-100);
