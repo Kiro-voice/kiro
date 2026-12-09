@@ -50,6 +50,9 @@ clips. Previews stay in the browser; playing one stops listening so it cannot be
 - **Tried:** local and Groq Whisper (inconsistent). **The reliable answer: look for the word in Sarvam's transcript.**
 - **"Kiro" alone never sends an empty turn:** kiro waits up to 10 s for the sentence, so the agent is never called
   for nothing.
+- **Listening window:** after "Kiro" or a reply, no wake word is needed until `listen_until_silence_seconds` (15 s)
+  pass in silence; speaking restarts the count, except a sentence the agent finds was meant for someone else. The voice screen shows "Waiting for “Kiro”" or "Listening · no “Kiro”
+  needed for 12s" with a bar that drains.
 
 ### Turn detection: knowing when you've finished talking
 - **indic-smart-turn** (Pipecat's Smart Turn model retrained on Indian languages) listens to how the sentence sounds,
@@ -60,8 +63,12 @@ clips. Previews stay in the browser; playing one stops listening so it cannot be
 ### The agent
 Sarvam Prism routes each request to sales/payments, inventory, reports or memory. A mixed request can use
 several specialists. Requests that have nothing to do with the shop (coding, news, jokes, opinions) get a fixed
-reply, "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती…", with no model call: off-topic is one answer of Prism's routing
-question, so it costs no extra call, and the general specialist refuses the same things if Prism lets one through. Each runs `sarvam-105b-conversations` with only its own tools. Reports have no write tools.
+reply, "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती…", with no model call. A sentence heard in the listening window without
+"Kiro" or the talk key that's meant for someone else (a customer, a helper, the phone), or that's off topic, gets no
+reply at all and isn't kept as dialogue; one that needs any specialist is always handled. In a test of 28 such
+sentences, none of the 14 meant for Kiro was ignored, and 8 of the 14 meant for others were.
+Off-topic and "not for Kiro" are answers of Prism's routing question, so they cost no extra call, and the general
+specialist refuses off-topic requests if Prism lets one through. Each runs `sarvam-105b-conversations` with only its own tools. Reports have no write tools.
 Saves are confirmed in a few words made in code ("ठीक है, बिक्री सेव कर दी।"), not by another model call.
 The right panel shows routing probabilities, resumed proposals, specialist tools, arguments, results and token usage.
 

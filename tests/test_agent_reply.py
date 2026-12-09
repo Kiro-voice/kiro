@@ -158,3 +158,18 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
             _ = [event async for event in self.reply.reply_to_turn('ಇವತ್ತು ಎಷ್ಟು ಮಾರಾಟ ಆಯ್ತು', 0, 'owner')]
         self.assertEqual(translated, ['माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती।'])
         self.assertEqual(spoken, ['ಇವತ್ತು 662 ರೂಪಾಯಿ ಸೇಲ್ ಆಗಿದೆ.', 'ನಮಸ್ಕಾರ!', 'ಕ್ಷಮಿಸಿ, ಇದರಲ್ಲಿ ನಾನು ಸಹಾಯ ಮಾಡಕ್ಕಾಗಲ್ಲ.'])
+
+    async def test_an_empty_answer_says_nothing(self):
+        async def stream(*args, **kwargs):
+            yield {'type':'route','model':'sarvam-prism','specialists':['general'],'not_for_kiro':True,'probabilities':{},'uncertain':False,'elapsed_ms':50,'input_tokens':10}
+            yield {'type':'answer','text':''}
+        spoken = []
+        @asynccontextmanager
+        async def speech(on_audio, language):
+            async def say(text, language):
+                spoken.append(text)
+            yield SimpleNamespace(say=say)
+        with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
+                patch.object(self.reply.trace, 'record'):
+            _ = [event async for event in self.reply.reply_to_turn('भैया 20 रुपये और दो', 0, 'owner', addressed=False)]
+        self.assertEqual(spoken, [])

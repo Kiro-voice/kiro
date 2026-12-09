@@ -84,6 +84,7 @@ def page_settings():
         "wake_word_mode": settings["wake_word_mode"],
         "turn_model": settings["turn_model"],
         "turn_finished_above": settings["turn_finished_above"],
+        "listen_until_silence_seconds": settings["listen_until_silence_seconds"],  # None: listens until Stop
         "agent_model": (agent_models or settings["agent_models"])[0]["model"],
         "agent_models": [m["model"] for m in (agent_models or settings["agent_models"])],
         "router_model": settings["router_model"],
@@ -151,7 +152,7 @@ async def listen(ws: WebSocket):
         await ws.close(code=1008, reason="Invalid conversation ID")
         return
     replying = {"task": None}  # the reply being made right now, so an interrupt can cancel it
-    answering = asyncio.create_task(answer_turns(ws, turns, conversation, replying))
+    answering = asyncio.create_task(answer_turns(ws, turns, conversation, replying, pipeline))
     for event in pipeline.startup_events():
         await ws.send_json(event)
     await ws.send_json(pipeline.log("startup", "interrupting kiro: on (say “Kiro” or hold Space while kiro speaks)"))
@@ -183,15 +184,18 @@ async def listen(ws: WebSocket):
         answering.cancel()
 
 
-async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, replying: dict):
+async def answer_turns(ws: WebSocket, turns: asyncio.Queue, conversation: str, replying: dict, pipeline: VoicePipeline):
     """Replies to turns one at a time, in the order they were spoken. Listening carries on meanwhile.
 
     Each reply streams out as it's made; "reply_end" tells the page that this turn's audio is complete.
     An interrupt cancels the reply (replying["task"]); anything already saved stays saved.
     """
     async def send_reply(turn):
-        async for event in reply_to_turn(turn["text"], turn["at"], conversation):
+        async for event in reply_to_turn(turn["text"], turn["at"], conversation, turn.get("addressed", True)):
             await ws.send_json({**event, "clip_id": turn.get("clip_id")})
+            if event["type"] == "ignored":  # meant for someone else: it doesn't keep the listening window open
+                for window_event in pipeline.turn_ignored():
+                    await ws.send_json(window_event)
 
     while True:
         turn = await turns.get()

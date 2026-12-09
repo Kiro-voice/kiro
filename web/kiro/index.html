@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fbf3e2">
+  <meta name="description" content="Your shop's accounts, just a conversation away. Speak to Kiro to record sales, manage udhaar and know your stock.">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mukta:wght@400;500;600;700&family=Rozha+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <title>Kiro — Your shop. Your voice.</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="#home" aria-label="Kiro home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>kiro<span class="brand-dot">.</span></a>
+    <nav class="desktop-nav" aria-label="Main navigation"><a href="#home" data-nav="home">Meet Kiro</a><a href="#voice" data-nav="voice">Talk to Kiro</a><a href="#dashboard" data-nav="dashboard">Your shop</a></nav>
+    <a class="header-cta" href="#voice"><span class="connection-dot"></span><span id="header-cta-label">Open Kiro</span><span data-icon="wave"></span></a>
+  </header>
+  <main id="main" tabindex="-1"></main>
+  <nav class="mobile-nav" aria-label="App navigation"><a href="#home" data-nav="home"><span data-icon="home"></span><span>Home</span></a><a href="#voice" data-nav="voice"><span data-icon="wave"></span><span>Talk</span></a><a href="#dashboard" data-nav="dashboard"><span data-icon="grid"></span><span>Your shop</span></a></nav>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="setup-dialog" class="setup-dialog" aria-labelledby="setup-title"></dialog>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -49,12 +49,13 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         self.module.context.conversations.clear()
         self.initial_sales = self.sale_count()
 
-    async def run_agent(self, routes, models, text='2 Maggi cash beche', turn='one', followup=False, off_topic=False):
+    async def run_agent(self, routes, models, text='2 Maggi cash beche', turn='one', followup=False, off_topic=False,
+                        not_for_kiro=False, addressed=True):
         decision = {'specialists': routes, 'probabilities': {}, 'uncertain': False, 'input_tokens': 50, 'followup': followup,
-                    'off_topic': off_topic}
+                    'off_topic': off_topic, 'not_for_kiro': not_for_kiro}
         with patch.object(self.module.router, 'route', AsyncMock(return_value=decision)), \
                 patch.object(self.module.specialists, 'model', side_effect=lambda name: models[name]):
-            return [event async for event in self.module.graph.astream({'text': text},
+            return [event async for event in self.module.graph.astream({'text': text, 'addressed': addressed},
                 {'configurable': {'thread_id': 'test', 'turn': turn}, 'recursion_limit': 64}, stream_mode='custom')]
 
     def model(self, *responses):
@@ -291,6 +292,24 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
             events = await self.run_agent(['general'], {}, text='कीरो Python में loop कैसे लिखते हैं', off_topic=True)
         model.assert_not_called()
         self.assertEqual(events[-1]['text'], self.module.OUT_OF_SCOPE)
+
+    async def test_talk_meant_for_someone_else_gets_no_reply_and_is_not_kept(self):
+        with patch.object(self.module.specialists, 'model') as model:
+            events = await self.run_agent(['general'], {}, text='भैया 20 रुपये और दो', not_for_kiro=True, addressed=False)
+            chat = await self.run_agent(['general'], {}, text='आपके बेटे की शादी कब है', turn='two', off_topic=True, addressed=False)
+        model.assert_not_called()
+        self.assertEqual([e['text'] for e in events + chat if e['type'] in ('say', 'answer')], ['', ''])
+        self.assertEqual(sum(e['type'] == 'ignored' for e in events + chat), 2)  # the window doesn't count them
+        self.assertEqual(self.module.context.recent('test'), [])
+        self.assertEqual(self.sale_count(), self.initial_sales)
+
+    async def test_a_sentence_without_kiro_that_no_specialist_takes_gets_no_reply(self):
+        model = self.model(AIMessage('', tool_calls=[{'name': 'not_my_task', 'args': {}, 'id': 'skip'}]))
+        events = await self.run_agent(['inventory'], {'inventory': model}, text='हाँ वही तो बात है', addressed=False)
+        self.assertEqual([e['text'] for e in events if e['type'] in ('say', 'answer')], [''])
+        model = self.model(AIMessage('', tool_calls=[{'name': 'not_my_task', 'args': {}, 'id': 'skip'}]))
+        events = await self.run_agent(['inventory'], {'inventory': model}, text='कीरो हाँ वही तो बात है', turn='two')
+        self.assertEqual(events[-1]['text'], self.module.QUESTIONS['other'])  # said to kiro: it asks
 
     async def test_items_paid_differently_go_in_separate_bills(self):
         model = self.model(AIMessage('', tool_calls=[

@@ -71,7 +71,8 @@ function step(p, event) {
     tools: [...p.tools, { name: "transaction", result: event.result }] };
   if (event.type === "model") return set("agent", { model: event.model });
   if (event.type === "route") return set("router", { state: "done", model: event.model,
-    detail: event.off_topic ? "Not about the shop: fixed reply" : event.uncertain ? "Unclear request: clarification needed" : event.specialists.join(" → "), meta: ms(event.elapsed_ms) });
+    detail: event.not_for_kiro || (event.off_topic && event.addressed === false) ? "Not meant for Kiro: no reply"
+      : event.off_topic ? "Not about the shop: fixed reply" : event.uncertain ? "Unclear request: clarification needed" : event.specialists.join(" → "), meta: ms(event.elapsed_ms) });
   if (event.type === "specialist") return set("agent", { state: "active", model: event.model,
     detail: `${event.name}: ${event.tools.join(", ") || "no tools"}` });
   if (event.type === "transcript") return set("stt", { state: "done", detail: `“${event.text}”` });

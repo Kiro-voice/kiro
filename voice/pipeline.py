@@ -61,10 +61,12 @@ class VoicePipeline:
         self.detector = SpeechDetector()
         self.audio_seconds = 0.0    # mic audio duration; used as the clock
         self.window_ends_at = None  # None means the window is closed
+        self.window_anchor = 0.0    # when kiro was last really involved (the wake word, or the end of its reply)
         self.was_speaking = False
         self.turn_audio = []          # pieces of speech in the current turn
         self.turn_texts = []          # their transcripts
         self.turn_clip_id = None
+        self.turn_held = False        # the talk key was held for part of this turn
         self.turn_ends_at = None      # when an unfinished-sounding turn ends anyway; None if not waiting
         self.turn_end_reason = None   # why the turn will end when turn_ends_at comes
         self.holding = False          # talk key held
@@ -167,6 +169,7 @@ class VoicePipeline:
         # The owner may need a moment to answer: listen without the wake word, counting silence from now,
         # not from before kiro's reply (which used up the count while kiro was thinking and speaking).
         self.window_ends_at = math.inf
+        self.window_anchor = self.audio_seconds
         self.keep_window_open()
         return [self.log("interrupt", "kiro finished speaking"),
                 self.log("window", f"open after kiro's reply, {self.window_label()}")]
@@ -293,6 +296,7 @@ class VoicePipeline:
         self.turn_clip_id = self.inspection.clip_id
         self.turn_audio.append(sentence)
         self.turn_texts.append(text)
+        self.turn_held = self.turn_held or self.holding
         if self.holding:
             return [self.inspection.event("turn", "Turn rules", {"reason": "Space held; release ends the turn"}, state="skip"),
                     self.log("turn", "talk key held, the turn continues until it's released")]
@@ -323,19 +327,36 @@ class VoicePipeline:
     def end_turn(self, reason: str) -> list[dict]:
         """Ends the turn and sends its full text on to the agent (unless only the wake word was said)."""
         text = " ".join(self.turn_texts)
+        # Meant for kiro for sure: "Kiro" was said or the talk key held. Otherwise (the window was open) the agent
+        # may decide the owner was talking to someone else and stay quiet.
+        addressed = self.turn_held or find_wake_word(text) is not None
         self.turn_audio, self.turn_texts, self.turn_ends_at, self.turn_end_reason = [], [], None, None
+        self.turn_held = False
         if only_wake_word(text):
             return [self.log("turn", f"turn ended ({reason}) with only the wake word, nothing sent")]
-        return [self.log("turn", f"turn ended: {reason}"), {"type": "turn", "at": round(self.audio_seconds, 1), "text": text, "clip_id": self.turn_clip_id}]
+        return [self.log("turn", f"turn ended: {reason}"),
+                {"type": "turn", "at": round(self.audio_seconds, 1), "text": text, "clip_id": self.turn_clip_id, "addressed": addressed}]
 
     def open_window(self, word: str) -> list[dict]:
         self.window_ends_at = math.inf
+        self.window_anchor = self.audio_seconds
         self.keep_window_open()
         return [
             self.log("wake check", f"wake word “{word}” found"),
             self.log("window", f"opened, {self.window_label()}"),
             {"type": "wake", "seconds": None},  # no countdown on the page: the time restarts whenever you speak
         ]
+
+    def turn_ignored(self) -> list[dict]:
+        """The agent found the last turn was meant for someone else: its speech shouldn't have kept the window open.
+        The count goes back to running from when kiro was last involved; speech still going on keeps it open as usual."""
+        seconds = settings["listen_until_silence_seconds"]
+        if self.window_ends_at is None or seconds is None:
+            return []
+        self.window_ends_at = self.window_anchor + seconds
+        left = max(0.0, self.window_ends_at - self.audio_seconds)
+        return [{**self.log("window", f"that wasn't for kiro: {left:.0f}s left before the wake word is needed"),
+                 "seconds_left": round(left, 1)}]
 
     def keep_window_open(self):
         """Restarts the silence count (if the window is open)."""

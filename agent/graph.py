@@ -128,6 +128,8 @@ class State(TypedDict, total=False):
     source_text: str
     followup: bool
     controlled: bool
+    addressed: bool
+    silent: bool
     done: list[dict]
     held: list[str]
     asks: list[str]
@@ -151,7 +153,7 @@ async def triage(state: State, config):
                 # the answer to a carried question still needs the request it came from (e.g. the customer's name)
                 "source_text": f"{history[-1]['source_text']}\n{state['text']}" if carried else state["text"]}
     start = time.perf_counter()
-    selection = await router.route(state["text"], history)
+    selection = await router.route(state["text"], history, state.get("addressed", True))
     # A bare yes or no right after kiro's reply answers it; Prism scored the same "हाँ जी" 0.28 once and 0.96 the next time.
     action = transactions.control_text(state["text"])
     followup = selection.get("followup", False) or (bool(history) and (transactions.is_yes(action) or transactions.only(action, transactions.NEGATE)))
@@ -163,8 +165,12 @@ async def triage(state: State, config):
                          "specialists": pending_routes, "resumed": True}
     if not followup:
         asked_about.pop(conversation, None)
-    get_stream_writer()({"type": "route", "model": settings["router_model"], **selection,
+    get_stream_writer()({"type": "route", "model": settings["router_model"], **selection, "addressed": state.get("addressed", True),
                          "elapsed_ms": round((time.perf_counter() - start) * 1000)})
+    # Talking to a customer, or chatting about something else, without saying "Kiro": no reply, and not kept as dialogue
+    if (selection.get("not_for_kiro") or selection["off_topic"] and not state.get("addressed", True)) and not followup:
+        return {"history": history, "routes": [], "index": 0, "answers": [], "receipts": [], "pending": [],
+                "controlled": True, "silent": True, "source_text": state["text"]}
     if selection["off_topic"] and not followup:
         say([], [OUT_OF_SCOPE])
         return {"history": history, "routes": [], "index": 0, "answers": [OUT_OF_SCOPE], "receipts": [], "pending": [],
@@ -367,6 +373,11 @@ def advance(state: State):
 
 
 def finish(state: State, config):
+    # Without "Kiro" or the talk key, a sentence every specialist passed on wasn't for kiro: no "please say it clearly"
+    if state.get("silent") or not state["answers"] and not state.get("addressed", True):
+        get_stream_writer()({"type": "ignored"})  # the listening window shouldn't count this turn (voice/pipeline.py)
+        get_stream_writer()({"type": "answer", "text": ""})
+        return
     if not state["answers"]:
         say([], [QUESTIONS["other"]])
     text = " ".join(dict.fromkeys(state["answers"])) or QUESTIONS["other"]

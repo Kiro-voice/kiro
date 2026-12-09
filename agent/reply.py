@@ -34,18 +34,19 @@ from voice.tts_stream import speech_stream
 SENTENCE_END = re.compile(r"[।!?]|\.(?!\d)")  # a full stop inside a number like 2.5 doesn't end a sentence
 
 
-async def reply_to_turn(text: str, at: float, conversation: str):
-    """Yields events as they happen, for one turn. Turns with the same conversation id share chat history."""
+async def reply_to_turn(text: str, at: float, conversation: str, addressed: bool = True):
+    """Yields events as they happen, for one turn. Turns with the same conversation id share chat history.
+    addressed: "Kiro" was said or the talk key held; otherwise a turn meant for someone else gets no reply."""
     events = asyncio.Queue()
-    replying = asyncio.create_task(TurnReply(text, at, conversation, events).run())
+    replying = asyncio.create_task(TurnReply(text, at, conversation, events, addressed).run())
     while (event := await events.get()) is not None:
         yield event
     await replying  # raises if something failed
 
 
 class TurnReply:
-    def __init__(self, text: str, at: float, conversation: str, events: asyncio.Queue):
-        self.text, self.at, self.conversation, self.events = text, at, conversation, events
+    def __init__(self, text: str, at: float, conversation: str, events: asyncio.Queue, addressed: bool = True):
+        self.text, self.at, self.conversation, self.events, self.addressed = text, at, conversation, events, addressed
         self.turn_id = str(uuid.uuid4())
         self.language = language.current()  # what the agent's reply is translated into
         self.voice = self.language              # what's being spoken: changes in step with the reply's text
@@ -93,7 +94,7 @@ class TurnReply:
         try:
             trace.record(self.conversation, self.turn_id, {"type": "request", "text": self.text})
             stream = graph.astream(
-                {"text": self.text},
+                {"text": self.text, "addressed": self.addressed},
                 {"configurable": {"thread_id": self.conversation, "turn": self.turn_id}, "recursion_limit": 64},
                 stream_mode="custom",
             )
@@ -115,7 +116,7 @@ class TurnReply:
                     text = event["text"] if native else await self.in_language(event["text"])
                     await chunks.put(AIMessage(text + " "))  # keeps one specialist's answer apart from the next
                 elif event["type"] == "answer":
-                    if not said:
+                    if not said and event["text"]:  # empty: the owner was talking to someone else
                         await chunks.put(AIMessage(await self.in_language(event["text"])))
                 else:
                     await self.events.put({**event, "at": self.at})
