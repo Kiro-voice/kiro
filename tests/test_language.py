@@ -27,6 +27,7 @@ class LanguageTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_translation_that_changes_a_number_is_not_spoken(self):
         hindi = 'आज 2500 रुपये की बिक्री हुई।'
         for translated, spoken in [('Today sales were 2,500 rupees.', 'Today sales were 2,500 rupees.'),
+                                   ('আজ ২৫০০ টাকার বিক্রি হয়েছে।', 'আজ ২৫০০ টাকার বিক্রি হয়েছে।'),
                                    ('Today sales were 2,000 rupees.', hindi)]:
             model = Mock(ainvoke=AsyncMock(return_value=AIMessage(translated)))
             with patch.object(specialists, 'model', return_value=model):

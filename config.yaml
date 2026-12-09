@@ -28,7 +28,7 @@ turn_wait_seconds: 10
 
 # If the speaker sounds finished, kiro still waits this much more silence before replying;
 # talking again in that time carries the turn on
-turn_finished_wait_seconds: 0.7
+turn_finished_wait_seconds: 0.4
 
 # After the wake word, kiro keeps listening (no wake word needed) until there's this much silence.
 # Every time you speak, it starts over. null = keep listening until Stop.
@@ -62,8 +62,8 @@ conversation_seconds: 120
 agent_reasoning: low
 
 # Instructions every specialist gets first; its own part and steps come after (agent/specialists.py).
-# Kiro writes Hindi; when the owner has chosen another reply language, it's translated just before it's spoken
-# (agent/language.py).
+# Kiro writes Hindi; when the owner has chosen another reply language, report and general specialists are told to
+# write in it, and the Hindi built in code is translated just before it's spoken (agent/language.py).
 system_prompt: |-
   You are Kiro, the voice assistant of a kirana shop. The owner talks to you while serving customers, in Hindi,
   English, Kannada, Tamil or Bengali, often mixed in one sentence. Their words reach you through speech-to-text,

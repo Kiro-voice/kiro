@@ -115,6 +115,12 @@ class TransactionTests(unittest.TestCase):
         with self.session() as session:
             self.assertEqual(session.get(LedgerDraft, result['transaction_id']).status, 'undone')
 
+    def test_undo_is_understood_in_either_script_and_only_when_nothing_else_is_said(self):
+        for text in ['Kiro last entry hata do', 'कीरो लास्ट एंट्री हटा दो', 'पिछली एंट्री हटाओ', 'undo कर दो', 'last वाली entry delete करो']:
+            self.assertTrue(self.tx.is_undo(self.tx.control_text(text)), text)
+        for text in ['2 मैगी वाली एंट्री हटा दो', 'लास्ट एंट्री हटा दो और 3 मैगी लिखो', 'एंट्री हटा दो', 'रविवार वाली बात हटा दो']:
+            self.assertFalse(self.tx.is_undo(self.tx.control_text(text)), text)
+
     def test_missing_150_is_never_guessed_or_written(self):
         result = self.propose(args={'items': [{'item': 'Maggi', 'quantity': 1, 'price_each': 350}], 'bill_total': 350, 'upi': 200})
         self.assertEqual(result['reason'], 'payment_mismatch')

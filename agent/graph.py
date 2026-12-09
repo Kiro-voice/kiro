@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 
-from agent import context, router, specialists
+from agent import context, language, router, specialists
 from agent.readback import read_back
 from agent.clarification import OUT_OF_SCOPE, QUESTIONS, blocked, memory_reply
 from agent.tools import asked_about
@@ -39,14 +39,17 @@ def transaction_receipts(result):
     return [{key: value for key, value in result.items() if key not in {"alerts", "stock_now", "customer_owes_now"}}]
 
 
-def say(before, after):
-    """Send each new answer to the voice as soon as it's ready, not after every specialist has finished."""
+def say(before, after, native=False):
+    """Send each new answer to the voice as soon as it's ready, not after every specialist has finished.
+    native: the model wrote it in the owner's reply language; code-built text is Hindi and gets translated."""
     for text in after[len(before):]:
-        get_stream_writer()({"type": "say", "text": text})
+        get_stream_writer()({"type": "say", "text": text, "native": native})
 
 
 # Without tools, a saved/noted claim or a number the owner didn't say would be invented: ask instead.
-CLAIMS = re.compile(r"सेव|लिख दिया|लिख ली|नोट कर|दर्ज कर|saved", re.IGNORECASE)
+# "Save" is borrowed from English in every reply language, so its spelling in each script catches most claims.
+CLAIMS = re.compile(r"सेव|लिख दिया|लिख ली|नोट कर|दर्ज कर|saved|noted|recorded|ಸೇವ್|সেভ|சேவ்|సేవ్|സേവ്|સેવ|ਸੇਵ|ସେଭ",
+                    re.IGNORECASE)
 
 
 def general_reply(text, owner_text):
@@ -208,7 +211,8 @@ async def specialist(state: State):
     retry = bool(messages and isinstance(messages[-1], ToolMessage) and json.loads(messages[-1].content).get("status") == "invalid_tool_call")
     options = {"tool_choice": "required"} if name != "general" and (state["rounds"] == 0 or retry) else {}
     # Only a reports answer after a lookup is spoken as the model wrote it; stream its words straight to the voice.
-    streaming = name == "reports" and looked_up(messages)
+    # In another reply language it comes whole (it takes ~0.2 s), so a Hindi answer can still be caught and translated.
+    streaming = name == "reports" and looked_up(messages) and language.current() == language.HINDI
     if streaming:
         response = None
         async for chunk in specialists.model(name).astream(messages, **options):
@@ -225,19 +229,22 @@ async def specialist(state: State):
         "model": response.response_metadata.get("model_name", MAIN_MODEL),
         "input_tokens": usage.get("input_tokens", 0), "output_tokens": usage.get("output_tokens", 0)})
     answers = state["answers"]
+    native = False  # only report answers and general replies are written by the model in the reply language
     if not response.tool_calls:
         if name in ("sales", "inventory"):
             text = entry_reply(state.get("done", []), state.get("held", []), state.get("asks", [])) or QUESTIONS["other"]
         elif name == "general":
             text = general_reply(response.content, state["text"])
+            native = text != QUESTIONS["other"]
         elif name == "memory":
             last = next((json.loads(message.content) for message in reversed(messages) if isinstance(message, ToolMessage)), {})
             text = memory_reply(last)
         else:
-            text = response.content if looked_up(messages) else QUESTIONS["other"]
+            native = looked_up(messages)
+            text = response.content if native else QUESTIONS["other"]
         answers = [*answers, text]
         if not streaming:
-            say(state["answers"], answers)
+            say(state["answers"], answers, native)
     return {"messages": [*messages, response], "answers": answers, "completed": not response.tool_calls}
 
 

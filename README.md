@@ -54,7 +54,7 @@ clips. Previews stay in the browser; playing one stops listening so it cannot be
 ### Turn detection: knowing when you've finished talking
 - **indic-smart-turn** (Pipecat's Smart Turn model retrained on Indian languages) listens to how the sentence sounds,
   not just to silence. It takes 83–122 ms on the CPU.
-- **Sounds finished:** kiro waits 0.7 s more. If you speak again in that time, the turn carries on.
+- **Sounds finished:** kiro waits 0.4 s more. If you speak again in that time, the turn carries on.
 - **Sounds unfinished:** kiro waits up to 10 s for the rest.
 
 ### The agent
@@ -127,9 +127,11 @@ memory specialist saves the choice in `data/memory/preferences.md`, so it stays 
 and speaking another language doesn't change it. The turn that changes it is already answered in the new language.
 Kiro's voice speaks Hindi, English, Bengali, Kannada, Tamil, Telugu, Malayalam, Marathi, Gujarati, Punjabi and Odia.
 
-The agents, read-backs and checks all stay in Hindi; for another language the finished reply is translated by the
-Sarvam model (about 0.3 s) and spoken whole rather than sentence by sentence. If the translation fails or changes
-any number, the Hindi reply is spoken instead. Plain yes/no answers are understood in Kannada, Tamil and Bengali
+Report answers and general replies are written by the model straight in the chosen language, so they're as fast
+as Hindi. Read-backs, confirmations and questions are built in Hindi by code, so the ledger checks stay in one
+language; each is translated by the Sarvam model as it comes (about 0.15 s). A model reply that still comes out in
+Hindi is translated too. If a translation fails or changes any number, the Hindi is spoken instead.
+Plain yes/no answers are understood in Kannada, Tamil and Bengali
 too (ಹೌದು, சரி, হ্যাঁ, ಬೇಡ, இல்லை, না).
 
 `store/aliases.py` lists English, Kannada, Tamil and Bengali names for the 20 demo items and 5 customers.

@@ -5,8 +5,9 @@
     an instant reply plays ("ठीक है, देख रहे हैं"). Otherwise kiro just speaks the agent's reply.
   - The reply text streams in; each finished sentence goes straight to Sarvam's voice. After a save, the read-back
     comes whole from code (agent/readback.py) instead of the model.
-  - When the owner has chosen another language than Hindi (agent/language.py), the whole reply is translated once
-    it's finished and then spoken in that language. A turn that changes the language is already answered in the new one.
+  - When the owner has chosen another language than Hindi (agent/language.py), report answers and general replies
+    come from the model already in that language and stream as usual; each piece built in code (read-backs,
+    confirmations, questions) is translated as it comes. A turn that changes the language is answered in the new one.
   - After an instant reply, the real reply's text and audio are held back until the instant phrase has
     finished plus instant_reply_gap_seconds, so the two never overlap. (Its audio is still made right away.)
 
@@ -96,8 +97,7 @@ class TurnReply:
                 {"configurable": {"thread_id": self.conversation, "turn": self.turn_id}, "recursion_limit": 64},
                 stream_mode="custom",
             )
-            said = ""  # Hindi the graph streamed in pieces; its final "answer" is then only for the trace
-            held = ""  # Hindi kept back to be translated with the whole answer
+            said = False  # the graph streamed the reply in pieces; its final "answer" is then only for the trace
             async for event in stream:
                 if event["type"] != "say_delta":  # one line per model token would flood the trace
                     trace.record(self.conversation, self.turn_id, event)
@@ -106,27 +106,17 @@ class TurnReply:
                         additional_kwargs={"arguments": event.get("arguments", {}), "specialist": event.get("specialist")}))
                     if event["name"] == "set_reply_language":  # the rest of this reply is in the new language
                         self.language = language.current()
-                        if self.language == language.HINDI and held:
-                            await chunks.put(AIMessage(held))
-                            said, held = said + held, ""
-                elif event["type"] in ("say_delta", "say") and self.language != language.HINDI:
-                    held += event["text"] + (" " if event["type"] == "say" else "")
-                elif event["type"] == "say_delta":
-                    said += event["text"]
+                elif event["type"] == "say_delta":  # a report answer, written by the model in the reply language
+                    said = True
                     await chunks.put(AIMessage(event["text"]))
                 elif event["type"] == "say":
-                    said += event["text"] + " "
-                    await chunks.put(AIMessage(event["text"] + " "))  # keeps one specialist's answer apart from the next
-                elif event["type"] == "answer" and self.language != language.HINDI:
-                    # what was already said in Hindi, before the owner changed the language in this turn, isn't repeated
-                    text = event["text"].removeprefix(said.strip()).strip()
-                    translated = await language.translate(text, self.language)
-                    await self.log("language", f"{self.language}: “{translated}”" if translated != text
-                                   else f"{self.language}: translation failed or changed a number, spoken in Hindi")
-                    await chunks.put(AIMessage(translated))
+                    said = True
+                    native = event.get("native") and not language.hindi(event["text"])
+                    text = event["text"] if native else await self.in_language(event["text"])
+                    await chunks.put(AIMessage(text + " "))  # keeps one specialist's answer apart from the next
                 elif event["type"] == "answer":
                     if not said:
-                        await chunks.put(AIMessage(event["text"]))
+                        await chunks.put(AIMessage(await self.in_language(event["text"])))
                 else:
                     await self.events.put({**event, "at": self.at})
                     if event["type"] == "usage":
@@ -136,6 +126,15 @@ class TurnReply:
             raise
         finally:
             await chunks.put(None)
+
+    async def in_language(self, text: str) -> str:
+        """Hindi built in code, in the owner's reply language."""
+        if self.language == language.HINDI:
+            return text
+        translated = await language.translate(text, self.language)
+        await self.log("language", f"{self.language}: “{translated}”" if translated != text
+                       else f"{self.language}: translation failed or changed a number, spoken in Hindi")
+        return translated
 
     async def speak(self, speech, sentence: str):
         sentence = sentence.strip()

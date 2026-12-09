@@ -466,7 +466,12 @@ YES = {"yes", "haan", "han", "haan kar do", "haan likh do", "theek hai", "thik h
 NO = {"no", "nahi", "nahin", "नहीं", "नही", "cancel", "रद्द करो", "मत करो"}
 DEFER = {"ruko", "baad mein", "baad mein batata hoon", "रुको", "बाद में", "बाद में बताता हूँ", "बाद में बताऊंगा"}
 REPEAT = {"repeat", "repeat karo", "dobara", "दोहराओ", "फिर से सुनाओ", "दोबारा बोलो"}
-UNDO = {"undo", "undo last", "last entry hata do", "last entry hatao", "पिछली एंट्री हटाओ", "पिछली एंट्री हटा दो", "आखिरी एंट्री हटा दो"}
+# Undo is "undo" or last + entry + remove, in either script ("लास्ट एंट्री हटा दो", "last entry hata do", "undo कर दो"),
+# with nothing else said. Missing "लास्ट एंट्री" sent the request to the agents, and memory took "entry" for a note.
+UNDO_WORDS = {"undo", "अनडू"}
+LAST = {"last", "लास्ट", "पिछली", "पिछला", "आखिरी", "आख़िरी", "akhri", "aakhri", "pichhli", "pichli", "previous"}
+ENTRY = {"entry", "एंट्री", "इंट्री", "एन्ट्री"}
+REMOVE = {"हटा", "हटाओ", "हटाइए", "hata", "hatao", "delete", "डिलीट", "cancel", "कैंसल", "मिटा", "मिटाओ", "remove"}
 
 
 # A reply made only of these words is a plain yes or no ("हाँ सही है", "हाँ जी कर दो", "नहीं रहने दो"), also in Kannada,
@@ -497,6 +502,12 @@ def is_yes(action):
     return action in YES or only(action, AFFIRM)
 
 
+def is_undo(action):
+    words = set(action.split())
+    allowed = UNDO_WORDS | LAST | ENTRY | REMOVE | FILLER | {"वाली", "वाला", "wali", "wala", "वो", "wo"}
+    return bool(words) and words <= allowed and bool(words & UNDO_WORDS or (words & LAST and words & ENTRY and words & REMOVE))
+
+
 def respond(conversation, turn, text):
     """Handle explicit controls without Prism/LLM; None means a normal request."""
     action = control_text(text)
@@ -506,7 +517,7 @@ def respond(conversation, turn, text):
         action = "yes"
     elif only(action, NEGATE):
         action = "no"
-    if action in UNDO:
+    if is_undo(action):
         return undo(conversation)
     with writing() as session:
         drafts = pending(session, conversation)

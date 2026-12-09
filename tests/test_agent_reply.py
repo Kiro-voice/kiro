@@ -70,7 +70,7 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
                 _ = [event async for event in self.reply.reply_to_turn('udhaar',0,'owner')]
         delivered.assert_not_called()
 
-    async def test_the_chosen_language_hears_the_whole_reply_translated_in_its_voice(self):
+    async def test_code_built_pieces_are_translated_into_the_chosen_language_and_voice(self):
         async def stream(*args, **kwargs):
             yield {'type':'say','text':'ठीक है, बिक्री सेव कर दी।'}
             yield {'type':'answer','text':'ठीक है, बिक्री सेव कर दी।'}
@@ -114,7 +114,7 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(translated, ['ठीक है, अब से मैं English में बात करूँगी।'])
         self.assertEqual(spoken, [('ठीक है, बिक्री सेव कर दी।', 'hi-IN'), ('Okay, from now on I will talk in English.', 'en-IN')])
 
-    async def test_changing_back_to_hindi_still_says_what_was_held_for_translation(self):
+    async def test_changing_back_to_hindi_mid_turn_switches_from_the_next_piece(self):
         chosen = ['bn-IN']
         async def stream(*args, **kwargs):
             yield {'type':'say','text':'ठीक है, बिक्री सेव कर दी।'}
@@ -128,7 +128,33 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
             async def say(text, language):
                 spoken.append((text, language))
             yield SimpleNamespace(say=say)
+        async def translate(text, code):
+            return 'ঠিক আছে, বিক্রি সেভ করেছি।'
         with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
-                patch.object(self.reply.language, 'current', side_effect=lambda: chosen[0]), patch.object(self.reply.trace, 'record'):
+                patch.object(self.reply.language, 'current', side_effect=lambda: chosen[0]), \
+                patch.object(self.reply.language, 'translate', translate), patch.object(self.reply.trace, 'record'):
             _ = [event async for event in self.reply.reply_to_turn('1 मैगी बेची और अब से हिंदी में बात करो', 0, 'owner')]
-        self.assertEqual(spoken, [('ठीक है, बिक्री सेव कर दी।', 'hi-IN'), ('ठीक है, अब से मैं हिंदी में बात करूँगी।', 'hi-IN')])
+        self.assertEqual(spoken, [('ঠিক আছে, বিক্রি সেভ করেছি।', 'bn-IN'), ('ठीक है, अब से मैं हिंदी में बात करूँगी।', 'hi-IN')])
+
+    async def test_replies_the_model_wrote_in_the_chosen_language_are_not_translated(self):
+        async def stream(*args, **kwargs):
+            yield {'type':'say_delta','text':'ಇವತ್ತು 662 ರೂಪಾಯಿ '}
+            yield {'type':'say_delta','text':'ಸೇಲ್ ಆಗಿದೆ.'}
+            yield {'type':'say','text':'ನಮಸ್ಕಾರ!','native':True}
+            yield {'type':'say','text':'माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती।','native':True}  # the fixed refusal is Hindi
+            yield {'type':'answer','text':'...'}
+        spoken, translated = [], []
+        @asynccontextmanager
+        async def speech(on_audio, language):
+            async def say(text, language):
+                spoken.append(text)
+            yield SimpleNamespace(say=say)
+        async def translate(text, code):
+            translated.append(text)
+            return 'ಕ್ಷಮಿಸಿ, ಇದರಲ್ಲಿ ನಾನು ಸಹಾಯ ಮಾಡಕ್ಕಾಗಲ್ಲ.'
+        with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
+                patch.object(self.reply.language, 'current', return_value='kn-IN'), \
+                patch.object(self.reply.language, 'translate', translate), patch.object(self.reply.trace, 'record'):
+            _ = [event async for event in self.reply.reply_to_turn('ಇವತ್ತು ಎಷ್ಟು ಮಾರಾಟ ಆಯ್ತು', 0, 'owner')]
+        self.assertEqual(translated, ['माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती।'])
+        self.assertEqual(spoken, ['ಇವತ್ತು 662 ರೂಪಾಯಿ ಸೇಲ್ ಆಗಿದೆ.', 'ನಮಸ್ಕಾರ!', 'ಕ್ಷಮಿಸಿ, ಇದರಲ್ಲಿ ನಾನು ಸಹಾಯ ಮಾಡಕ್ಕಾಗಲ್ಲ.'])
