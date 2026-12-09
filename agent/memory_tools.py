@@ -1,11 +1,12 @@
 """Narrow memory tools: the model can edit records, never replace whole files."""
 
 import json
+from typing import Literal
 
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
 
-from agent import memory
+from agent import language, memory
 
 
 @tool
@@ -62,5 +63,12 @@ def resolve_open_loop(loop_id: str, resolution: str) -> str:
     return json.dumps(memory.update("open_loops", loop_id, resolution), ensure_ascii=False)
 
 
+@tool
+def set_reply_language(name: Literal[tuple(language.LANGUAGES)]) -> str:
+    """Make Kiro reply in this language from now on, until the owner changes it again. Only when the owner asks
+    Kiro to talk or reply in a language; the owner just speaking a language is not a request to change it."""
+    return json.dumps(language.choose(name), ensure_ascii=False)
+
+
 MEMORY_TOOLS = [search_memory, remember_shop_fact, update_shop_fact, forget_shop_fact,
-                add_open_loop, list_open_loops, resolve_open_loop]
+                add_open_loop, list_open_loops, resolve_open_loop, set_reply_language]

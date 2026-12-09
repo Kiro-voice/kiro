@@ -5,6 +5,8 @@
     an instant reply plays ("ठीक है, देख रहे हैं"). Otherwise kiro just speaks the agent's reply.
   - The reply text streams in; each finished sentence goes straight to Sarvam's voice. After a save, the read-back
     comes whole from code (agent/readback.py) instead of the model.
+  - When the owner has chosen another language than Hindi (agent/language.py), the whole reply is translated once
+    it's finished and then spoken in that language. A turn that changes the language is already answered in the new one.
   - After an instant reply, the real reply's text and audio are held back until the instant phrase has
     finished plus instant_reply_gap_seconds, so the two never overlap. (Its audio is still made right away.)
 
@@ -20,7 +22,7 @@ import uuid
 
 from langchain_core.messages import AIMessage, ToolMessage
 
-from agent import instant
+from agent import instant, language
 from agent import trace
 from store import transactions
 from agent.graph import graph
@@ -44,6 +46,8 @@ class TurnReply:
     def __init__(self, text: str, at: float, conversation: str, events: asyncio.Queue):
         self.text, self.at, self.conversation, self.events = text, at, conversation, events
         self.turn_id = str(uuid.uuid4())
+        self.language = language.current()  # what the agent's reply is translated into
+        self.voice = self.language              # what's being spoken: changes in step with the reply's text
         self.start = time.time()
         self.instant_given = False
         self.reply_started = False   # first sentence of the agent's reply sent to the voice
@@ -56,7 +60,7 @@ class TurnReply:
         thinking = asyncio.create_task(self.think(chunks))
         timer = asyncio.create_task(self.instant_if_slow())
         try:
-            async with speech_stream(self.on_audio) as speech:  # connects while the agent thinks
+            async with speech_stream(self.on_audio, self.voice) as speech:  # connects while the agent thinks
                 await self.log("voice", "streaming voice connected")
                 sentence = ""
                 while (chunk := await chunks.get()) is not None:
@@ -64,6 +68,10 @@ class TurnReply:
                         await self.log("tool", f"{chunk.name} returned “{chunk.content}”")
                         await self.events.put({"type": "tool", "at": self.at, "name": chunk.name,
                             "result": chunk.content, **chunk.additional_kwargs})
+                        if chunk.name == "set_reply_language":  # what was said before stays in the old voice
+                            if sentence.strip():
+                                await self.speak(speech, sentence)
+                            sentence, self.voice = "", self.language
                         continue
                     sentence += chunk.content
                     while match := SENTENCE_END.search(sentence):
@@ -88,19 +96,34 @@ class TurnReply:
                 {"configurable": {"thread_id": self.conversation, "turn": self.turn_id}, "recursion_limit": 64},
                 stream_mode="custom",
             )
-            said = False  # the graph streamed the reply in pieces; its final "answer" is then only for the trace
+            said = ""  # Hindi the graph streamed in pieces; its final "answer" is then only for the trace
+            held = ""  # Hindi kept back to be translated with the whole answer
             async for event in stream:
                 if event["type"] != "say_delta":  # one line per model token would flood the trace
                     trace.record(self.conversation, self.turn_id, event)
                 if event["type"] == "tool":
                     await chunks.put(ToolMessage(event["result"], tool_call_id="display", name=event["name"],
                         additional_kwargs={"arguments": event.get("arguments", {}), "specialist": event.get("specialist")}))
+                    if event["name"] == "set_reply_language":  # the rest of this reply is in the new language
+                        self.language = language.current()
+                        if self.language == language.HINDI and held:
+                            await chunks.put(AIMessage(held))
+                            said, held = said + held, ""
+                elif event["type"] in ("say_delta", "say") and self.language != language.HINDI:
+                    held += event["text"] + (" " if event["type"] == "say" else "")
                 elif event["type"] == "say_delta":
-                    said = True
+                    said += event["text"]
                     await chunks.put(AIMessage(event["text"]))
                 elif event["type"] == "say":
-                    said = True
+                    said += event["text"] + " "
                     await chunks.put(AIMessage(event["text"] + " "))  # keeps one specialist's answer apart from the next
+                elif event["type"] == "answer" and self.language != language.HINDI:
+                    # what was already said in Hindi, before the owner changed the language in this turn, isn't repeated
+                    text = event["text"].removeprefix(said.strip()).strip()
+                    translated = await language.translate(text, self.language)
+                    await self.log("language", f"{self.language}: “{translated}”" if translated != text
+                                   else f"{self.language}: translation failed or changed a number, spoken in Hindi")
+                    await chunks.put(AIMessage(translated))
                 elif event["type"] == "answer":
                     if not said:
                         await chunks.put(AIMessage(event["text"]))
@@ -125,7 +148,7 @@ class TurnReply:
         if not self.reply_started:
             self.reply_started = True
             await self.log("agent", "reply started")
-        await speech.say(sentence)  # starts making the audio now, even if it has to wait to be sent
+        await speech.say(sentence, self.voice)  # starts making the audio now, even if it has to wait to be sent
         await self.wait_for_gap()
         await self.events.put({"type": "reply", "at": self.at, "text": sentence})
 

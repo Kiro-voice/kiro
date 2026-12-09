@@ -78,6 +78,14 @@ class TransactionTests(unittest.TestCase):
         self.owner_turns(('4', 'हाँ'))
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 2800)
 
+    def test_plain_yes_and_no_in_kannada_tamil_and_bengali(self):
+        t = self.tx
+        for yes in ('ಹೌದು', 'ಸರಿ ಮಾಡಿ', 'சரி', 'ஆமாம் பண்ணுங்க', 'হ্যাঁ', 'ঠিক আছে'):
+            self.assertTrue(t.is_yes(t.control_text(yes)), yes)
+        for no in ('ಬೇಡ', 'இல்லை', 'না'):
+            self.assertTrue(t.only(t.control_text(no), t.NEGATE), no)
+        self.assertFalse(t.is_yes(t.control_text('ಸರಿ, 3 ಮ್ಯಾಗಿ')))
+
     def test_no_cancels_only_the_entry_just_read(self):
         result = self.owner_turns(('1', ('credit', {'customer': 'Sharma', 'amount': 2500})),
                                   ('2', ('delivery', {'items': [{'item': 'Maggi', 'quantity': 60}]})), ('3', 'नहीं'))

@@ -58,7 +58,9 @@ clips. Previews stay in the browser; playing one stops listening so it cannot be
 
 ### The agent
 Sarvam Prism routes each request to sales/payments, inventory, reports or memory. A mixed request can use
-several specialists. Each runs `sarvam-105b-conversations` with only its own tools. Reports have no write tools.
+several specialists. Requests that have nothing to do with the shop (coding, news, jokes, opinions) get a fixed
+reply, "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती…", with no model call: off-topic is one answer of Prism's routing
+question, so it costs no extra call, and the general specialist refuses the same things if Prism lets one through. Each runs `sarvam-105b-conversations` with only its own tools. Reports have no write tools.
 Saves are confirmed in a few words made in code ("ठीक है, बिक्री सेव कर दी।"), not by another model call.
 The right panel shows routing probabilities, resumed proposals, specialist tools, arguments, results and token usage.
 
@@ -67,7 +69,8 @@ Recent dialogue and saved entry receipts live in memory for `conversation_second
 Old tool schemas and full lookup results are not carried into new turns. Current balances are looked up again.
 Financial confirmations and undo run in Python without a router or model call. Pending financial proposals survive restarts in SQLite.
 
-Lasting facts and deferred questions are stored in `data/memory/shop_profile.md` and `open_loops.md` as
+Lasting facts, deferred questions and Kiro's reply language are stored in `data/memory/shop_profile.md`,
+`open_loops.md` and `preferences.md` as
 structured JSON blocks in Markdown. Tools add/update individual records; the model cannot replace arbitrary files.
 Writes are atomic. Facts and loops survive restarts; resolving a loop does not approve or save a financial entry.
 Memory search uses keywords, with available notes returned for inspection if a name/topic uses another script.
@@ -113,7 +116,18 @@ the udhaar history. It updates on its own after every save.
 
 Sarvam STT uses `language_code="unknown"` and `mode="codemix"`: Indic words stay in native script and English
 words stay in Latin script. The agent accepts Hindi, Kannada, Tamil, Bengali and English, including language
-changes within a sentence. Spoken replies and saved display names remain in Hindi for now.
+changes within a sentence. Saved display names remain in Hindi.
+
+Kiro understands any of these languages, but replies in one language at a time, Hindi until the owner asks for
+another by voice: "अब से English में बात करो", "ಇನ್ನು ಮುಂದೆ ಕನ್ನಡದಲ್ಲಿ ಮಾತಾಡು" or "Kiro, talk to me in English". The
+memory specialist saves the choice in `data/memory/preferences.md`, so it stays across conversations and restarts,
+and speaking another language doesn't change it. The turn that changes it is already answered in the new language.
+Kiro's voice speaks Hindi, English, Bengali, Kannada, Tamil, Telugu, Malayalam, Marathi, Gujarati, Punjabi and Odia.
+
+The agents, read-backs and checks all stay in Hindi; for another language the finished reply is translated by the
+Sarvam model (about 0.3 s) and spoken whole rather than sentence by sentence. If the translation fails or changes
+any number, the Hindi reply is spoken instead. Plain yes/no answers are understood in Kannada, Tamil and Bengali
+too (ಹೌದು, சரி, হ্যাঁ, ಬೇಡ, இல்லை, না).
 
 `store/aliases.py` lists English, Kannada, Tamil and Bengali names for the 20 demo items and 5 customers.
 Aliases resolve to existing records without creating duplicates. New shop-specific names need their own aliases;

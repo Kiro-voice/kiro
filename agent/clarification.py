@@ -15,6 +15,8 @@ QUESTIONS = {
     "memory": "दुकान की कौन सी बात याद रखनी या बदलनी है?",
     "other": "कृपया साफ़ बताइए, हिसाब लिखना है, बकाया देखना है, या कोई बात याद रखनी है?",
 }
+# Kiro's fixed answer to anything outside the shop: no model writes it, so it can't be talked into more
+OUT_OF_SCOPE = "माफ़ कीजिए, इसमें मैं मदद नहीं कर सकती। मैं दुकान की बिक्री, स्टॉक, उधार और हिसाब में मदद करती हूँ।"
 
 
 def clarification_tool(*reasons):
@@ -59,6 +61,8 @@ def blocked(result, subject=""):
 
 def memory_reply(result):
     if result.get("status") in ("saved", "already_exists"):
+        if result.get("language"):
+            return f"ठीक है, अब से मैं {result['language']} में बात करूँगी।"
         if result.get("removed"):
             return "ठीक है, वह बात मेमोरी से हटा दी।"
         if result.get("entry", {}).get("status") == "resolved":

@@ -49,8 +49,9 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         self.module.context.conversations.clear()
         self.initial_sales = self.sale_count()
 
-    async def run_agent(self, routes, models, text='2 Maggi cash beche', turn='one', followup=False):
-        decision = {'specialists': routes, 'probabilities': {}, 'uncertain': False, 'input_tokens': 50, 'followup': followup}
+    async def run_agent(self, routes, models, text='2 Maggi cash beche', turn='one', followup=False, off_topic=False):
+        decision = {'specialists': routes, 'probabilities': {}, 'uncertain': False, 'input_tokens': 50, 'followup': followup,
+                    'off_topic': off_topic}
         with patch.object(self.module.router, 'route', AsyncMock(return_value=decision)), \
                 patch.object(self.module.specialists, 'model', side_effect=lambda name: models[name]):
             return [event async for event in self.module.graph.astream({'text': text},
@@ -284,6 +285,12 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         model = self.model(AIMessage('नमस्ते! बताइए, क्या लिखना है?'))
         events = await self.run_agent(['general'], {'general': model}, text='नमस्ते कीरो')
         self.assertEqual(events[-1]['text'], 'नमस्ते! बताइए, क्या लिखना है?')
+
+    async def test_off_topic_request_gets_the_fixed_reply_without_a_model(self):
+        with patch.object(self.module.specialists, 'model') as model:
+            events = await self.run_agent(['general'], {}, text='कीरो Python में loop कैसे लिखते हैं', off_topic=True)
+        model.assert_not_called()
+        self.assertEqual(events[-1]['text'], self.module.OUT_OF_SCOPE)
 
     async def test_items_paid_differently_go_in_separate_bills(self):
         model = self.model(AIMessage('', tool_calls=[

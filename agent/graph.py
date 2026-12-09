@@ -16,9 +16,10 @@ from langgraph.graph import END, START, StateGraph
 
 from agent import context, router, specialists
 from agent.readback import read_back
-from agent.clarification import QUESTIONS, blocked, memory_reply
+from agent.clarification import OUT_OF_SCOPE, QUESTIONS, blocked, memory_reply
 from agent.tools import asked_about
 from store.names import mentioned
+from store.records import shop_names
 from store import transactions
 from voice.config import settings
 
@@ -161,6 +162,10 @@ async def triage(state: State, config):
         asked_about.pop(conversation, None)
     get_stream_writer()({"type": "route", "model": settings["router_model"], **selection,
                          "elapsed_ms": round((time.perf_counter() - start) * 1000)})
+    if selection["off_topic"] and not followup:
+        say([], [OUT_OF_SCOPE])
+        return {"history": history, "routes": [], "index": 0, "answers": [OUT_OF_SCOPE], "receipts": [], "pending": [],
+                "controlled": True, "source_text": state["text"]}
     source = f"{history[-1]['source_text']}\n{state['text']}" if followup and history else state["text"]
     return {"history": history, "routes": selection["specialists"], "index": 0, "messages": [],
             "answers": [], "receipts": [], "rounds": 0, "results": {}, "completed": False,
@@ -279,8 +284,13 @@ async def tools(state: State, config):
         elif call["name"] in ("record_bill", "add_udhaar", "udhaar_paid") and args.get("customer") \
                 and not mentioned(state["source_text"], args["customer"]):
             # The model's mistake, not a question for the owner: it borrowed a name the owner didn't say.
-            fix = ("Call record_bill again with customer=null; a customer is only needed for udhaar."
-                   if call["name"] == "record_bill" else "If the owner named nobody, ask_clarification with reason customer.")
+            named = [customer for customer in shop_names()[1] if mentioned(state["source_text"], customer)]
+            if named:  # e.g. the model wrote "रamesh" for रमेश when the owner said it in Kannada
+                fix = f"The owner named {' or '.join(named)}: use that name exactly as written here."
+            elif call["name"] == "record_bill":
+                fix = "Call record_bill again with customer=null; a customer is only needed for udhaar."
+            else:
+                fix = "If the owner named nobody, ask_clarification with reason customer."
             result = {"status": "invalid_tool_call", "reason": "customer_not_named",
                       "next": f"{args['customer']} was not named by the owner in this request. {fix}"}
         elif key in cached and cached[key].get("status") == "invalid_tool_call":

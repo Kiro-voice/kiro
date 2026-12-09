@@ -1,4 +1,5 @@
-"""Tool-managed records in two readable Markdown files. No arbitrary file writes."""
+"""Tool-managed records in readable Markdown files: shop facts, open loops, and kiro's preferences such as the
+language it replies in. No arbitrary file writes."""
 
 import json
 import threading
@@ -9,7 +10,8 @@ from tempfile import NamedTemporaryFile
 
 from voice.config import settings
 
-TITLES = {"shop_profile": "Shop profile", "open_loops": "Open loops"}
+TITLES = {"shop_profile": "Shop profile", "open_loops": "Open loops", "preferences": "Preferences"}
+NOTES = ("shop_profile", "open_loops")
 lock = threading.RLock()
 
 
@@ -17,25 +19,31 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def read(name: str) -> list[dict]:
-    title = TITLES[name]
+def load(name: str):
+    """The JSON kept in one file, or None before anything was saved there."""
     path = Path(settings["memory_directory"]) / f"{name}.md"
     if not path.exists():
-        return []
+        return None
     text = path.read_text()
-    prefix = f"# {title}\n\n```json\n"
+    prefix = f"# {TITLES[name]}\n\n```json\n"
     if not text.startswith(prefix) or not text.endswith("\n```\n"):
         raise ValueError(f"Invalid memory format in {path.name}; file left unchanged")
-    entries = json.loads(text[len(prefix):-len("\n```\n")])
+    return json.loads(text[len(prefix):-len("\n```\n")])
+
+
+def read(name: str) -> list[dict]:
+    entries = load(name)
+    if entries is None:
+        return []
     required = {"id", "subject", "text", "created_at"}
     if not isinstance(entries, list) or any(not isinstance(entry, dict) or not required <= entry.keys()
             or any(not isinstance(entry[key], str) for key in required)
             or (name == "open_loops" and entry.get("status") not in ("open", "resolved")) for entry in entries):
-        raise ValueError(f"Invalid entries in {path.name}; file left unchanged")
+        raise ValueError(f"Invalid entries in {name}.md; file left unchanged")
     return entries
 
 
-def write(name: str, entries: list[dict]):
+def write(name: str, entries: list[dict] | dict):
     path = Path(settings["memory_directory"]) / f"{name}.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     text = f"# {TITLES[name]}\n\n```json\n{json.dumps(entries, ensure_ascii=False, indent=2)}\n```\n"
@@ -54,7 +62,7 @@ def search(query: str = "", include_resolved: bool = False) -> dict:
     words = query.casefold().split()
     with lock:
         result = {}
-        for name in TITLES:
+        for name in NOTES:
             entries = read(name)
             if name == "open_loops" and not include_resolved:
                 entries = [entry for entry in entries if entry["status"] == "open"]
@@ -110,3 +118,18 @@ def forget(entry_id: str) -> dict:
             return {"status": "not_saved", "reason": "Unknown fact ID; search memory first."}
         write("shop_profile", kept)
         return {"status": "saved", "type": "memory", "removed": entry_id}
+
+
+def preferences() -> dict:
+    data = load("preferences") or {}
+    if not isinstance(data, dict):
+        raise ValueError("Invalid preferences.md; file left unchanged")
+    return data
+
+
+def set_preference(key: str, value: str) -> dict:
+    with lock:
+        data = preferences()
+        data.update({key: value, "updated_at": now()})
+        write("preferences", data)
+        return {"status": "saved", "type": "memory", key: value}

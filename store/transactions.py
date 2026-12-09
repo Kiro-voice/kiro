@@ -469,13 +469,17 @@ REPEAT = {"repeat", "repeat karo", "dobara", "दोहराओ", "फिर �
 UNDO = {"undo", "undo last", "last entry hata do", "last entry hatao", "पिछली एंट्री हटाओ", "पिछली एंट्री हटा दो", "आखिरी एंट्री हटा दो"}
 
 
-# A reply made only of these words is a plain yes or no ("हाँ सही है", "हाँ जी कर दो", "नहीं रहने दो").
+# A reply made only of these words is a plain yes or no ("हाँ सही है", "हाँ जी कर दो", "नहीं रहने दो"), also in Kannada,
+# Tamil and Bengali, since kiro now asks in the owner's language.
 # Anything else, like "नहीं, 3 मैगी थी", is a new request for the agent.
 AFFIRM = {"yes", "haan", "han", "haa", "हाँ", "हां", "हा", "ok", "okay", "ओके", "confirm", "सही", "sahi", "ठीक", "theek",
-          "thik", "बिल्कुल", "बिलकुल", "bilkul", "ಹೌದು", "ஆம்", "হ্যাঁ"}
-NEGATE = {"no", "nahi", "nahin", "नहीं", "नही", "cancel", "रद्द", "मत", "mat", "रहने", "गलत", "galat"}
+          "thik", "बिल्कुल", "बिलकुल", "bilkul",
+          "ಹೌದು", "ಸರಿ", "ಓಕೆ", "ಆಯ್ತು", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "ஓகே", "হ্যাঁ", "হাঁ", "ঠিক", "ওকে"}
+NEGATE = {"no", "nahi", "nahin", "नहीं", "नही", "cancel", "रद्द", "मत", "mat", "रहने", "गलत", "galat",
+          "ಬೇಡ", "ಇಲ್ಲ", "வேண்டாம்", "இல்லை", "இல்ல", "না", "বাতিল"}
 FILLER = {"है", "hai", "जी", "ji", "कर", "kar", "करो", "karo", "दो", "do", "दीजिए", "dijiye", "लिख", "likh", "लो", "lo",
-          "सेव", "save", "it", "अच्छा", "acha", "achha", "please", "यह", "ये", "ya", "भाई", "bhai", "एकदम", "ekdam"}
+          "सेव", "save", "it", "अच्छा", "acha", "achha", "please", "यह", "ये", "ya", "भाई", "bhai", "एकदम", "ekdam",
+          "ಮಾಡಿ", "ಸೇವ್", "பண்ணுங்க", "சேவ்", "আছে", "করো", "করুন", "সেভ"}
 
 
 def control_text(text):
@@ -512,7 +516,7 @@ def respond(conversation, turn, text):
                 draft.delivered = False
             return None
         if not drafts:
-            return rejected("no_pending_draft", "कोई वित्तीय प्रस्ताव पुष्टि के लिए बाकी नहीं है। क्या लिखना है?") if action in YES | REPEAT else None
+            return rejected("no_pending_draft", "अभी कुछ भी पक्का करने के लिए बाकी नहीं है। बताइए, क्या लिखना है?") if action in YES | REPEAT else None
         # A yes or no answers the entries kiro just read out in full; others still waiting are asked about next.
         heard = [draft for draft in drafts if draft.expanded and draft.delivered and draft.readback_turn != turn]
         waiting = [draft for draft in drafts if draft not in heard]

@@ -2,9 +2,9 @@
 
 Audio chunks are raw 16-bit mono samples at SPEECH_SAMPLE_RATE.
 
-    async with speech_stream(on_audio) as speech:
-        await speech.say("पहला वाक्य।")   # on_audio gets its chunks while we carry on
-        await speech.say("दूसरा वाक्य।")
+    async with speech_stream(on_audio, "hi-IN") as speech:
+        await speech.say("पहला वाक्य।", "hi-IN")   # on_audio gets its chunks while we carry on
+        await speech.say("दूसरा वाक्य।", "hi-IN")
     # leaving the block waits until every sentence has been spoken
 """
 
@@ -28,9 +28,21 @@ class SpeechStream:
         self.sent = 0                     # sentences sent to Sarvam
         self.spoken = 0                   # sentences whose audio has fully arrived
         self.progress = asyncio.Event()   # set each time a sentence finishes
+        self.language = None
 
-    async def say(self, sentence: str):
+    async def use(self, language: str):
+        await self.socket.configure(
+            target_language_code=language,
+            speaker=SPEAKER,
+            output_audio_codec="linear16",
+            speech_sample_rate=SPEECH_SAMPLE_RATE,
+        )
+        self.language = language
+
+    async def say(self, sentence: str, language: str):
         """Sends one sentence; Sarvam starts speaking it right away."""
+        if language != self.language:  # the owner changed kiro's language during this reply
+            await self.use(language)
         await self.socket.convert(sentence)
         await self.socket.flush()
         self.sent += 1
@@ -59,16 +71,12 @@ class SpeechStream:
 
 
 @asynccontextmanager
-async def speech_stream(on_audio):
-    """Opens a streaming connection to Sarvam's voice for one reply."""
+async def speech_stream(on_audio, language: str = LANGUAGE):
+    """Opens a streaming connection to Sarvam's voice for one reply, in language (e.g. "kn-IN").
+    Kiro's Hindi voice speaks the other languages too, so she sounds the same in all of them."""
     async with client.text_to_speech_streaming.connect(model=MODEL, send_completion_event="true") as socket:
-        await socket.configure(
-            target_language_code=LANGUAGE,
-            speaker=SPEAKER,
-            output_audio_codec="linear16",
-            speech_sample_rate=SPEECH_SAMPLE_RATE,
-        )
         speech = SpeechStream(socket)
+        await speech.use(language)
         listener = asyncio.create_task(speech.listen(on_audio))
         try:
             yield speech

@@ -21,8 +21,8 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
             yield {'type':'answer','text':'मैगी 30 पैकेट हैं।'}
         spoken = []
         @asynccontextmanager
-        async def speech(on_audio):
-            async def say(text):
+        async def speech(on_audio, language):
+            async def say(text, language):
                 spoken.append(text)
                 await on_audio(bytes(100))
             yield SimpleNamespace(say=say)
@@ -42,8 +42,8 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
             yield {'type':'answer','text':'मैगी 30 पैकेट हैं। चीनी 5 किलो है।'}
         spoken = []
         @asynccontextmanager
-        async def speech(on_audio):
-            async def say(text):
+        async def speech(on_audio, language):
+            async def say(text, language):
                 spoken.append(text)
             yield SimpleNamespace(say=say)
         with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
@@ -55,8 +55,8 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
         async def stream(*args, **kwargs):
             yield {'type':'answer', 'text':'सौ रुपये उधार लिख दूँ?'}
         @asynccontextmanager
-        async def speech(on_audio):
-            async def say(text):
+        async def speech(on_audio, language):
+            async def say(text, language):
                 raise RuntimeError('TTS disconnected')
             yield SimpleNamespace(say=say)
         with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), \
@@ -66,3 +66,66 @@ class ReplyEventsTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, 'TTS disconnected'):
                 _ = [event async for event in self.reply.reply_to_turn('udhaar',0,'owner')]
         delivered.assert_not_called()
+
+    async def test_the_chosen_language_hears_the_whole_reply_translated_in_its_voice(self):
+        async def stream(*args, **kwargs):
+            yield {'type':'say','text':'ठीक है, बिक्री सेव कर दी।'}
+            yield {'type':'answer','text':'ठीक है, बिक्री सेव कर दी।'}
+        spoken, languages = [], []
+        @asynccontextmanager
+        async def speech(on_audio, language):
+            languages.append(language)
+            async def say(text, language):
+                spoken.append((text, language))
+            yield SimpleNamespace(say=say)
+        async def translate(text, code):
+            return 'ಸರಿ, ಸೇಲ್ ಸೇವ್ ಮಾಡಿದ್ದೀನಿ.'
+        with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
+                patch.object(self.reply.language, 'current', return_value='kn-IN'), \
+                patch.object(self.reply.language, 'translate', translate), patch.object(self.reply.trace, 'record'):
+            _ = [event async for event in self.reply.reply_to_turn('2 मैगी बेचे', 0, 'owner')]
+        self.assertEqual(languages, ['kn-IN'])
+        self.assertEqual(spoken, [('ಸರಿ, ಸೇಲ್ ಸೇವ್ ಮಾಡಿದ್ದೀನಿ.', 'kn-IN')])
+
+    async def test_changing_the_language_answers_in_the_new_one_without_repeating_what_was_said(self):
+        chosen = ['hi-IN']
+        async def stream(*args, **kwargs):
+            yield {'type':'say','text':'ठीक है, बिक्री सेव कर दी।'}
+            chosen[0] = 'en-IN'
+            yield {'type':'tool','name':'set_reply_language','specialist':'memory','arguments':{'name':'English'},'result':'{}'}
+            yield {'type':'say','text':'ठीक है, अब से मैं English में बात करूँगी।'}
+            yield {'type':'answer','text':'ठीक है, बिक्री सेव कर दी। ठीक है, अब से मैं English में बात करूँगी।'}
+        spoken, translated = [], []
+        @asynccontextmanager
+        async def speech(on_audio, language):
+            async def say(text, language):
+                spoken.append((text, language))
+            yield SimpleNamespace(say=say)
+        async def translate(text, code):
+            translated.append(text)
+            return 'Okay, from now on I will talk in English.'
+        with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
+                patch.object(self.reply.language, 'current', side_effect=lambda: chosen[0]), \
+                patch.object(self.reply.language, 'translate', translate), patch.object(self.reply.trace, 'record'):
+            _ = [event async for event in self.reply.reply_to_turn('2 मैगी बेचे और अब से English में बात करो', 0, 'owner')]
+        self.assertEqual(translated, ['ठीक है, अब से मैं English में बात करूँगी।'])
+        self.assertEqual(spoken, [('ठीक है, बिक्री सेव कर दी।', 'hi-IN'), ('Okay, from now on I will talk in English.', 'en-IN')])
+
+    async def test_changing_back_to_hindi_still_says_what_was_held_for_translation(self):
+        chosen = ['bn-IN']
+        async def stream(*args, **kwargs):
+            yield {'type':'say','text':'ठीक है, बिक्री सेव कर दी।'}
+            chosen[0] = 'hi-IN'
+            yield {'type':'tool','name':'set_reply_language','specialist':'memory','arguments':{'name':'Hindi'},'result':'{}'}
+            yield {'type':'say','text':'ठीक है, अब से मैं हिंदी में बात करूँगी।'}
+            yield {'type':'answer','text':'ठीक है, बिक्री सेव कर दी। ठीक है, अब से मैं हिंदी में बात करूँगी।'}
+        spoken = []
+        @asynccontextmanager
+        async def speech(on_audio, language):
+            async def say(text, language):
+                spoken.append((text, language))
+            yield SimpleNamespace(say=say)
+        with patch.object(self.reply, 'graph', SimpleNamespace(astream=stream)), patch.object(self.reply, 'speech_stream', speech), \
+                patch.object(self.reply.language, 'current', side_effect=lambda: chosen[0]), patch.object(self.reply.trace, 'record'):
+            _ = [event async for event in self.reply.reply_to_turn('1 मैगी बेची और अब से हिंदी में बात करो', 0, 'owner')]
+        self.assertEqual(spoken, [('ठीक है, बिक्री सेव कर दी।', 'hi-IN'), ('ठीक है, अब से मैं हिंदी में बात करूँगी।', 'hi-IN')])

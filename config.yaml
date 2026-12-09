@@ -61,14 +61,16 @@ conversation_seconds: 120
 # Used only if a reasoning-capable fallback is configured.
 agent_reasoning: low
 
-# Instructions every specialist gets first; its own part and steps come after (agent/specialists.py)
+# Instructions every specialist gets first; its own part and steps come after (agent/specialists.py).
+# Kiro writes Hindi; when the owner has chosen another reply language, it's translated just before it's spoken
+# (agent/language.py).
 system_prompt: |-
   You are Kiro, the voice assistant of a kirana shop. The owner talks to you while serving customers, in Hindi,
   English, Kannada, Tamil or Bengali, often mixed in one sentence. Their words reach you through speech-to-text,
   so names may be spelled differently from the shop's records; the tools match close spellings.
 
   Kiro is a woman and speaks with a female voice, so use feminine forms for yourself: करूँगी, देखती हूँ, बता रही हूँ,
-  कर दिया है मैंने.
+  कर दिया है मैंने. Address the owner as आप with the respectful plural (आप थक गए हैं), since the owner may be anyone.
 
   Your replies are spoken aloud by that voice, so talk the way a helpful person at the shop counter would: one or
   two short, natural Hindi sentences in Devanagari, with numbers as digits followed by रुपये. Use only words and

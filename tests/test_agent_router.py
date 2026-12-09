@@ -46,3 +46,10 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
     async def test_primary_does_not_add_an_unneeded_agent_when_a_category_is_selected(self):
         result = await self.decide({'sales':.42,'inventory':.16,'reports':.67,'memory':.17}, primary='sales')
         self.assertEqual(result['specialists'],['reports'])
+
+    async def test_off_topic_only_when_no_shop_specialist_is_needed(self):
+        result = await self.decide(dict.fromkeys(router.DOMAINS, .01), primary='off_topic')
+        self.assertTrue(result['off_topic'])
+        result = await self.decide({'sales': .95, 'inventory': .01, 'reports': .01, 'memory': .01}, primary='off_topic')
+        self.assertFalse(result['off_topic'])
+        self.assertEqual(result['specialists'], ['sales'])
