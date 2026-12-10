@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "https://esm.sh/react@18.3.1";
 import htm from "https://esm.sh/htm@3.1.1";
-import { pcmToWav } from "./audio.js";
+import { pcmToWav } from "/audio.js";
 
 const html = htm.bind(React.createElement);
 const RATE = 16000;

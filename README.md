@@ -11,6 +11,16 @@ Hinglish, and kiro writes it down:
 kiro reads every entry back so mistakes get caught, warns about low stock, and has a dashboard showing stock,
 today's sales and pending udhaar, updated live.
 
+Two pages, served by the same app:
+- **`/`**: the shop's site, for phones and desktops. A landing page, the voice screen (`/#voice`) and the shop's
+  records (`/#dashboard`), in an Indian theme. The mic starts only after a tap.
+- **`/dev/`**: the developer console. Every step of the voice pipeline, the agent's routing and tool calls, the
+  raw log, voice setup and the full dashboard with memory and the transaction journal.
+
+Both use the same audio client (`web/voice.js`, `web/audio.js`, `web/mic-worklet.js`) and the same backend:
+`/settings`, `/listen`, `/dashboard` and `/voice/enroll`. A phone's mic needs HTTPS (or localhost); an HTTP
+address on the local network doesn't count as a secure page.
+
 ## What we built
 
 **How one sentence flows:** mic → owner extraction → silence detector → optional owner check → Sarvam transcript → wake word "Kiro" → turn detector →
@@ -25,7 +35,7 @@ agent (tools + database) → spoken reply, streamed → dashboard updates
   tightly by the silence detector ("Quero", "Kilo").
 
 ### Voice setup and noise reduction
-Click **Set up my voice** on the Assistant tab. In a quiet place, read the suggested sentences naturally
+Click **Set up my voice** on the voice screen, or on the Assistant tab of `/dev/`. In a quiet place, read the suggested sentences naturally
 for about 20 seconds; choose whichever language you normally use. Listen back and save. Kiro needs at least
 six seconds of detected speech; the reference stays locally in `data/voice/owner_reference.wav`.
 
@@ -42,7 +52,7 @@ VoxLock still processes short clips, but any leaked non-owner speech can pass th
 Singing and heavy overlaps may still be rejected on longer clips.
 A clip containing both speakers can pass, so this is a leakage check, not an authentication boundary.
 
-The right-side panel shows each processing step. Enable **Audio previews** before listening, then expand
+On `/dev/`, the right-side panel shows each processing step. Enable **Audio previews** before listening, then expand
 **Audio & model output** to compare input/output audio, transcripts and decisions for the last five speech
 clips. Previews stay in the browser; playing one stops listening so it cannot become a new command.
 
@@ -116,7 +126,7 @@ streaming voice. The voice connection opens while the agent works. Intermediate 
 Reply lines without words are skipped, and repeated sentences are not spoken twice in one turn.
 
 ### Dashboard
-A live dashboard shows today's sales and how they were paid, pending udhaar, stock with low items highlighted, and
+On `/dev/`, a live dashboard shows today's sales and how they were paid, pending udhaar, stock with low items highlighted, and
 the udhaar history. It updates on its own after every save.
 It also shows kiro's memory (reply language, shop facts, open loops), entries waiting for the owner's yes,
 expenses, stock deliveries, and a journal of every money or stock request with what happened to it.
@@ -168,8 +178,8 @@ You need [Docker](https://www.docker.com/products/docker-desktop/).
    ```
    docker compose up
    ```
-4. Open http://localhost:8000. On the **Assistant** tab, click the mic and say "Kiro", or hold Space and talk.
-   The **Dashboard** tab shows the shop's records.
+4. Open http://localhost:8000 and tap **Talk to Kiro**, then say "Kiro", or hold the talk button (Space on a
+   keyboard) and talk. **Your shop** shows the records. The developer console is at http://localhost:8000/dev/.
 
 Notes:
 - The first start takes a few minutes: it installs everything and downloads the speech models. After that it starts quickly.

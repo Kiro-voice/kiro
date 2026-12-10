@@ -29,7 +29,7 @@ export class VoiceConnection {
     });
     this.mic = new AudioContext({ sampleRate: 16000 });
     this.player = new AudioContext();
-    await this.mic.audioWorklet.addModule("mic-worklet.js");
+    await this.mic.audioWorklet.addModule("/mic-worklet.js");
     const capture = new AudioWorkletNode(this.mic, "mic-capture");
     this.mic.createMediaStreamSource(this.stream).connect(capture);
     const mute = this.mic.createGain();

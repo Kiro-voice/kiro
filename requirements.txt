@@ -3,6 +3,7 @@ sarvamai==0.1.50
 groq==1.7.0
 python-dotenv==1.1.0
 PyYAML==6.0.2
+tzdata==2025.2  # time zones (Asia/Kolkata) for slim Docker images without the system database
 numpy==2.4.1
 sherpa-onnx==2.0.3
 fastapi==0.165.0
