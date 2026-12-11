@@ -22,12 +22,19 @@ CLAUSE_BREAK = r"[।!?;,\n]|(?<!\d)\.|\.(?!\d)|\s(?:और|aur|and|फिर|ph
 
 def bill_text(source, items, other_items=()):
     """The part of the request about this bill. A clause naming no item belongs to the item named before it
-    ("2 बिसलेरी बिकीं, वो cash में हैं"); clauses about other items or a repayment are left out."""
-    names = [line["item"] for line in items]
+    ("2 बिसलेरी बिकीं, वो cash में हैं"); clauses about other items or a repayment are left out.
+    When one item is in two bills ("1 अमूल बटर cash में बेचे और सौरव ने 2 अमूल बटर उधार लिए"), the clause
+    whose number matches this bill's quantity is this bill's."""
+    quantities = {line["item"]: line.get("quantity") for line in items}
+    clauses = re.split(CLAUSE_BREAK, source)
+    repeated = {name for name in quantities if sum(mentioned(clause, name) for clause in clauses) > 1}
     kept, ours = [], True
-    for clause in re.split(CLAUSE_BREAK, source):
-        if any(mentioned(clause, name) for name in names):
-            ours = True
+    for clause in clauses:
+        named = [name for name in quantities if mentioned(clause, name)]
+        if named:
+            numbers = {float(number) for number in re.findall(r"\d+(?:\.\d+)?", clause)}
+            ambiguous = [name for name in named if name in repeated and quantities[name] is not None]
+            ours = not (ambiguous and numbers) or any(float(quantities[name]) in numbers for name in ambiguous)
         elif re.search(REPAYMENT_WORDS, clause, re.IGNORECASE) or any(mentioned(clause, name) for name in other_items):
             ours = False
         if ours:
@@ -71,7 +78,11 @@ def validate_payments(arguments, quotes, source, other_items=()):
         return None, []
     if missing_modes:
         return {"status": "invalid_tool_call", "reason": "payment_method_omitted",
-                "next": f"Owner mentions {sorted(missing_modes)}. Preserve each stated amount in record_bill, with payments entries containing method, amount and source quote. Unknown amounts stay null; never default this to cash. If unclear use ask_clarification."}, []
+                "next": f"The owner's words for these items: “{bill.strip()}”. They mention {sorted(missing_modes)}. "
+                        "If those words are about a different bill, this call has the wrong items or quantities: use "
+                        "the exact item and quantity the owner said for this buyer. Otherwise preserve each stated "
+                        "amount in record_bill, with payments entries containing method, amount and source quote. "
+                        "Unknown amounts stay null; never default this to cash. If unclear use ask_clarification."}, []
     risks = []
     for mode in provided:
         quote = quotes.get(mode, "")

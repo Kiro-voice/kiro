@@ -343,7 +343,7 @@ function App() {
       onBrowserLog: (message) => addLog({ at: lastAt.current, stage: "browser", message }),
       onClose: stop,
     });
-    await connection.current.start(current.noise_suppression, captureAudio);
+    await connection.current.start(current.noise_suppression, captureAudio, current.browser_echo_cancellation);
     runningNow.current = true;
     setRunning(true);
   }

@@ -38,8 +38,11 @@ local_whisper_model: mlx-community/whisper-small-mlx
 groq_model: whisper-large-v3-turbo
 
 # Noise reduction: auto (VoxLock after enrollment, otherwise GTCRN), gtcrn, or browser.
-# Browser echo cancellation stays on in every mode.
 noise_suppression: auto
+# The browser's own echo cancellation on the mic. Off: kiro's cleanup gets the raw mic, as in the demo recording,
+# and VoxLock (after enrollment) removes kiro's own voice from the speakers. Without enrollment, use headphones.
+# With noise_suppression: browser, the browser's noise suppression and echo cancellation are always on.
+browser_echo_cancellation: false
 speaker_reference: data/voice/owner_reference.wav
 # Optional check after VoxLock and VAD, before sending audio to Sarvam.
 speaker_verification: true

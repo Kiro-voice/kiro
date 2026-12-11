@@ -47,6 +47,15 @@ class PaymentEvidenceTests(unittest.TestCase):
         error, _ = self.check({'upi': 1}, {'upi': '1 UPI'}, '101 रुपये UPI मिला')
         self.assertEqual(error['reason'], 'payment_evidence_missing')
 
+    def test_one_item_sold_two_ways_in_one_request_splits_by_quantity(self):
+        text = '4 कोका-कोला और 1 अमूल बटर cash में बेचे और सौरव ने 2 अमूल बटर उधार लिए'
+        cash = {'items': [{'item': 'कोका-कोला', 'quantity': 4}, {'item': 'अमूल बटर', 'quantity': 1}], 'cash': 'rest'}
+        self.assertEqual(self.check(cash, {'cash': 'cash में'}, text, ['सौरव']), (None, []))
+        udhaar = {'items': [{'item': 'अमूल बटर', 'quantity': 2}], 'udhaar': 'rest', 'customer': 'सौरव'}
+        self.assertEqual(self.check(udhaar, {'udhaar': 'उधार लिए'}, text, ['कोका-कोला']), (None, []))
+        error, _ = self.check({'items': udhaar['items'], 'customer': 'सौरव'}, {}, text)  # it can't drop its udhaar
+        self.assertEqual(error['reason'], 'payment_method_omitted')
+
     def test_repayment_in_the_same_request_does_not_block_an_anonymous_cash_bill(self):
         items = [{'item': 'अमूल बटर', 'quantity': 1}, {'item': 'अमूल दूध', 'quantity': 1}]
         for text in ('Amul butter बिका है 1 और 1 दूध बिका है। और शर्मा जी अपने उधार में से ₹100 वापस कर गए हैं।',

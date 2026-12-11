@@ -21,7 +21,7 @@ class Recorder {
 
   async start() {
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: {
-      channelCount: 1, noiseSuppression: false, autoGainControl: false, echoCancellation: true,
+      channelCount: 1, noiseSuppression: false, autoGainControl: false, echoCancellation: false,  // raw, like the live mic
     } });
     if (this.cancelled) { this.release(); return; }
     this.context = new AudioContext({ sampleRate: RATE });

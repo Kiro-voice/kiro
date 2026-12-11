@@ -17,14 +17,15 @@ export class VoiceConnection {
     this.muted = false;       // after an interrupt: drop the stopped reply's leftover audio until the next turn
   }
 
-  async start(noiseSuppression, captureAudio = false) {
+  // echoCancellation: the browser's own (config browser_echo_cancellation); kiro's cleanup runs on the server either way
+  async start(noiseSuppression, captureAudio = false, echoCancellation = false) {
     const browserCleans = noiseSuppression === "browser"; // otherwise the server cleans it
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         noiseSuppression: browserCleans,
         autoGainControl: browserCleans,
-        echoCancellation: true, // always on: needs the speaker signal, which only the browser has
+        echoCancellation: browserCleans || echoCancellation,
       },
     });
     this.mic = new AudioContext({ sampleRate: 16000 });

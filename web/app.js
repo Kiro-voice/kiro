@@ -1,5 +1,6 @@
 import { VoiceConnection } from '/voice.js';
 import { pcmToWav } from '/audio.js';
+import { mountPitch } from './pitch.js';
 
 const paths = {
   wave: '<path d="M4 10v4m4-8v12m4-15v18m4-15v12m4-8v4"/>',
@@ -68,6 +69,8 @@ async function settings() {
   if (state.page === 'voice') renderVoiceState();
 }
 function wave() { return '<div class="orb-wave" aria-hidden="true">' + '<i></i>'.repeat(7) + '</div>'; }
+let disposePitch;
+
 function home() {
   main.innerHTML = `
     <section class="hero">
@@ -87,13 +90,8 @@ function home() {
       </div>
     </section>
     <div class="language-strip"><small>ONE SHOP. MANY LANGUAGES.</small><span>हिन्दी</span><span>English</span><span>ಕನ್ನಡ</span><span>தமிழ்</span><span>বাংলা</span><span>And all your in-betweens.</span></div>
-    <section class="section-wrap intro-section"><div class="section-heading"><h2>A busy counter.<br>A quieter mind.</h2><p>No notebook to find. No spreadsheet to fill. Just a conversation that keeps your shop in order.</p></div>
-      <div class="feature-grid"><article class="feature-card"><div class="feature-icon">${icon('bag')}</div><h3>Sell it. Say it. Done.</h3><p>Tell Kiro what you sold. Your sales and stock stay together, without stopping the queue.</p></article>
-      <article class="feature-card"><div class="feature-icon">${icon('people')}</div><h3>Keep udhaar clear.</h3><p>Who owes what? Who paid you back? Ask Kiro, and keep your customer accounts in one place.</p></article>
-      <article class="feature-card"><div class="feature-icon">${icon('shield')}</div><h3>A second check, when it counts.</h3><p>Unusual amounts or tricky payments? Kiro reads the details back before saving them.</p></article></div>
-    </section>
-    <section class="section-wrap"><div class="closing-banner"><div><h2>Less bahi-khata. More baat-cheet.</h2><span class="closing-hindi" lang="hi">बही-खाता कम, बात-चीत ज़्यादा।</span><p>Your next entry is just a conversation away.</p></div><a class="button dark" href="#voice">${icon('mic')} Let’s talk</a></div></section>
-    <footer class="site-footer"><span>kiro. &nbsp; हर मोहल्ले की दुकान के लिए · Built for every neighbourhood kirana.</span><a href="/dev/" target="_blank" rel="noopener">Developer console</a></footer>`;
+    `;
+  disposePitch = mountPitch(main);
 }
 function voice() {
   main.innerHTML = `<section class="voice-view" data-state="idle" aria-label="Talk to Kiro">
@@ -260,7 +258,7 @@ async function startVoice() {
   });
   state.voice = connection;
   try {
-    await connection.start(state.settings.noise_suppression, false);
+    await connection.start(state.settings.noise_suppression, false, state.settings.browser_echo_cancellation);
     if (generation !== startGeneration) { connection.stop(); return; }
     await Promise.all([connection.mic.resume(), connection.player.resume()]);
     const opened = () => {
@@ -372,6 +370,7 @@ function renderDashboard() {
   if (active) { const field = document.querySelector('#shop-search'); field?.focus({preventScroll:true}); try { field?.setSelectionRange(selection,selection); } catch {} }
 }
 function route() {
+  if (disposePitch) { disposePitch(); disposePitch = null; }
   const page = location.hash.slice(1).split('?')[0] || 'home';
   if (!['home','voice','dashboard'].includes(page)) { location.hash = 'home'; return; }
   if (state.holding) holdTalk(false);
@@ -446,7 +445,8 @@ async function recordSetup() {
   document.querySelector('#save-setup').hidden = true; document.querySelector('#setup-preview').hidden = true;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access needs HTTPS or localhost.');
-    const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:false,autoGainControl:false,echoCancellation:true}});
+    // the voice reference is recorded raw, like the live mic it's compared with
+    const stream = await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,noiseSuppression:false,autoGainControl:false,echoCancellation:false}});
     if (generation !== setupGeneration) { stream.getTracks().forEach(track => track.stop()); return; }
     recording = {stream,chunks:[],length:0,context:new AudioContext({sampleRate:16000})};
     const current = recording;

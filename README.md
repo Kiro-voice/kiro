@@ -39,10 +39,12 @@ Click **Set up my voice** on the voice screen, or on the Assistant tab of `/dev/
 for about 20 seconds; choose whichever language you normally use. Listen back and save. Kiro needs at least
 six seconds of detected speech; the reference stays locally in `data/voice/owner_reference.wav`.
 
-`noise_suppression` is the only mode setting: `auto` uses VoxLock after enrollment and GTCRN before it;
+`noise_suppression` picks the cleanup: `auto` uses VoxLock after enrollment and GTCRN before it;
 `gtcrn` always uses GTCRN; `browser` always uses browser cleanup. **Delete voice** removes the reference, and a
 running session switches to GTCRN on its next chunk of audio; saving a voice switches it back the same way.
-Server cleanup happens before Silero VAD. Browser echo cancellation stays on in every mode.
+Server cleanup happens before Silero VAD. The browser's own processing is off, so kiro's cleanup gets the raw mic;
+`browser_echo_cancellation: true` turns the browser's echo cancellation back on (use it, or headphones, before
+enrolling a voice, since only VoxLock removes kiro's own voice coming from the speakers).
 
 With VoxLock, `speaker_verification: true` adds a local CAM++ owner check before Sarvam; set it to `false`
 to disable it. `speaker_match_threshold` controls the required similarity (higher rejects more).

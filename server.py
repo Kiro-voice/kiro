@@ -76,6 +76,7 @@ def page_settings():
     missing = voice_missing()
     return {
         "noise_suppression": audio_mode(),
+        "browser_echo_cancellation": settings["browser_echo_cancellation"],
         "speaker_verification": settings["speaker_verification"] and audio_mode() == "voxlock",
         "voice_enrolled": Path(settings["speaker_reference"]).is_file(),
         "enrollment_seconds": RECORDING_SECONDS,
