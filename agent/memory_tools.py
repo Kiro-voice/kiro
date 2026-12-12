@@ -1,7 +1,6 @@
 """Narrow memory tools: the model can edit records, never replace whole files."""
 
 import json
-from typing import Literal
 
 from langchain_core.tools import tool
 from langchain_core.runnables import RunnableConfig
@@ -64,9 +63,12 @@ def resolve_open_loop(loop_id: str, resolution: str) -> str:
 
 
 @tool
-def set_reply_language(name: Literal[tuple(language.LANGUAGES)]) -> str:
+def set_reply_language(name: str) -> str:
     """Make Kiro reply in this language from now on, until the owner changes it again. Only when the owner asks
-    Kiro to talk or reply in a language; the owner just speaking a language is not a request to change it."""
+    Kiro to talk or reply in a language; the owner just speaking a language is not a request to change it.
+    name: the language the owner asked for, in English, exactly that one even if Kiro may not speak it
+    (Kiro speaks Hindi, English, Bengali, Kannada, Tamil, Telugu, Malayalam, Marathi, Gujarati, Punjabi and Odia).
+    For any other, the tool keeps the current language and tells the owner."""
     return json.dumps(language.choose(name), ensure_ascii=False)
 
 

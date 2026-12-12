@@ -49,9 +49,6 @@ def blocked(result, subject=""):
         return result["question"]
     if reason == "needs_double_check":
         return f"{result['item']} की मात्रा {result['quantity']} है। क्या यही लिखूँ?"
-    if reason in ("needs_confirmation", "unknown_customer", "unknown_item"):
-        name = result.get("name", subject or "यह नाम")
-        return f"{name} नया नाम है। इसे नया ग्राहक या सामान मानकर जोड़ दूँ?"
     if reason == "missing_customer":
         return f"{subject} किसके नाम लिखूँ?" if subject else QUESTIONS["customer"]
     if subject:
@@ -60,6 +57,8 @@ def blocked(result, subject=""):
 
 
 def memory_reply(result):
+    if result.get("status") == "unsupported":
+        return result["question"]
     if result.get("status") in ("saved", "already_exists"):
         if result.get("language"):
             return f"ठीक है, अब से मैं {result['language']} में बात करूँगी।"

@@ -30,4 +30,9 @@ def saved(r: dict) -> str:
         return "खर्च सेव कर दिया।"
     if kind in ("correction", "payment_correction"):
         return "सुधार कर दिया।"
+    if kind == "new_customer":
+        return f"{r['customer']} को जोड़ दिया।"
+    if kind == "new_item":
+        stock = f", और {r['quantity']:g} {r['unit']} स्टॉक में लिख दिए" if r.get("quantity") else ""
+        return f"{r['item']} जोड़ दिया, {r['price']:g} रुपये प्रति {r['unit']}{stock}।"
     return "सेव कर दिया।"

@@ -87,9 +87,12 @@ def validate_payments(arguments, quotes, source, other_items=()):
     for mode in provided:
         quote = quotes.get(mode, "")
         if mode not in spoken or not quote or not quote_in_source(quote, source) or not has_mode(quote, mode):
+            # the owner's own word for it, as the example: a fixed example once got copied back as the quote
+            said = re.search(r"(?<!\w)(?:" + PAYMENT_WORDS[mode] + r")(?!\w)", bill, re.IGNORECASE)
+            example = f"here “{said.group()}”" if said else "a few words they actually said"
             return {"status": "invalid_tool_call", "reason": "payment_evidence_missing",
                     "next": f"For {mode}, quote must be the owner's own words for this payment, copied exactly from their "
-                            "messages (e.g. 'उधार पे'). Give amount only if the owner said one; amount=null means the rest of "
+                            f"messages: {example}. Give amount only if the owner said one; amount=null means the rest of "
                             "the bill, priced from the shop's records. Never ask the owner for an item's price."}, []
         numbers = re.findall(r"[+-]?\d+(?:\.\d+)?", quote)
         if numbers:

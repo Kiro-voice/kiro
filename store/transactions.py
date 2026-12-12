@@ -7,6 +7,7 @@ confirmations use the stored payload, not fresh model arguments.
 import hashlib
 import json
 import re
+import time
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from store import records
 from store.models import Customer, Expense, Item, LedgerDraft, Sale, StockEntry, UdhaarEntry, now
 from store.customers import resolve_customer
+from store.names import best_match
 from voice.config import settings
 
 CONFIRM_TOTAL = settings["big_sale_total"]
@@ -46,7 +48,7 @@ def paise(value, *, positive=False):
 def quantity(value):
     try:
         number = Decimal(str(value))
-        if not number.is_finite() or number <= 0 or number > 1_000_000:
+        if not number.is_finite() or number <= 0 or number > 1_000_000 or number != number.quantize(Decimal("0.001")):
             raise ValueError
         return float(number)
     except (InvalidOperation, ValueError, TypeError):
@@ -97,7 +99,7 @@ def prepare(session, kind, args):
             seen.add(item.id)
             qty = quantity(line["quantity"])
             price = paise(line.get("price_each") if line.get("price_each") is not None else item.price, positive=True)
-            gross = paise(Decimal(str(qty)) * Decimal(price) / 100, positive=True)
+            gross = paise(Decimal(str(qty)) * Decimal(price) / 100, positive=True) if kind == "bill" else 0
             lines.append({"item_id": item.id, "item": item.name, "unit": item.unit,
                           "quantity": qty, "price_paise": price, "gross_paise": gross})
             snapshot[f"item:{item.id}"] = {"price": item.price, "stock": item.stock, "name": item.name, "unit": item.unit}
@@ -215,6 +217,18 @@ def prepare(session, kind, args):
         payload["label"] = label
         payload["previous"] = previous
         risks.append("पुरानी एंट्री में सुधार")
+    elif kind == "customer":
+        payload = {"name": args["name"].strip()}
+        if not payload["name"]:
+            raise ValueError("ग्राहक का नाम बताइए।")
+        risks.append("नया ग्राहक")
+    elif kind == "item":
+        name, name_en, unit = (args[key].strip() for key in ("name", "name_en", "unit"))
+        if not (name and name_en and unit):
+            raise ValueError(f"{name} का पूरा नाम और इकाई बताइए।")
+        payload = {"name": name, "name_en": name_en, "unit": unit, "price_paise": paise(args["price"], positive=True),
+                   "quantity": quantity(args["quantity"]) if args.get("quantity") else 0}
+        risks.append("नया सामान")
     elif kind == "price":
         item = records.find_item(session, args["item"])
         if item is None:
@@ -237,6 +251,11 @@ def rupees(paise):
 
 def describe(kind, payload, *, full=True):
     """What kiro reads back before saving: plain spoken Hindi, since the voice reads symbols like ₹ or @ aloud."""
+    if kind == "customer":
+        return f"{payload['name']} नए ग्राहक हैं। उन्हें जोड़ दूँ?"
+    if kind == "item":
+        text = f"{payload['name']} नया सामान है, {rupees(payload['price_paise'])} प्रति {payload['unit']}।"
+        return text + (f" जोड़कर {payload['quantity']:g} {payload['unit']} स्टॉक में लिख दूँ?" if payload["quantity"] else " इसे जोड़ दूँ?")
     if kind in ("bill", "delivery"):
         lines = payload["items"]
         if not full:
@@ -273,10 +292,19 @@ def describe(kind, payload, *, full=True):
 CONFIRM = "सही है तो हाँ बोलिए, मैं सेव कर दूँगी।"
 
 
+def owed(kind, payload):
+    """What goes on a new customer's udhaar, said in the question so a wrong amount can be heard."""
+    if kind == "bill":
+        items = ", ".join(f"{line['quantity']:g} {line['unit']} {line['item']}" for line in payload["items"])
+        return f"{items} के {rupees(payload['payments']['udhaar'])}"
+    return rupees(payload["amount_paise"])
+
+
 def readback(kind, payload, risks=None, *, full=True):
-    """What kiro reads before saving. If the only question is a new customer, that is all it asks."""
+    """What kiro reads before saving. If the only question is a new customer, that is all it asks, with the
+    amount: "यश नए ग्राहक हैं। उन्हें जोड़कर 2 बोतल बिसलेरी के 40 रुपये उधार लिख दूँ?"."""
     if payload.get("new_customer") and (risks is None or risks == ["नया ग्राहक"]):
-        return f"{payload['new_customer']} नए ग्राहक हैं, उन्हें जोड़कर उधार लिख दूँ?"
+        return f"{payload['new_customer']} नए ग्राहक हैं। उन्हें जोड़कर {owed(kind, payload)} उधार लिख दूँ?"
     text = describe(kind, payload, full=full)
     return f"{payload['new_customer']} नए ग्राहक हैं। {text}" if payload.get("new_customer") else text
 
@@ -320,6 +348,23 @@ def added_customer(session, name):
 
 
 def apply(session, kind, payload):
+    if kind == "customer":
+        added_customer(session, payload["name"])
+        return {"status": "saved", "type": "new_customer", "customer": payload["name"]}
+    if kind == "item":
+        item = records.find_item(session, payload["name"]) or records.find_item(session, payload["name_en"])
+        if item is None:
+            item = Item(name=payload["name"], name_en=payload["name_en"], unit=payload["unit"], price=payload["price_paise"] / 100,
+                        stock=0, low_stock_limit=settings["low_stock_limit"], large_quantity_limit=settings["large_quantity_limit"])
+            session.add(item)
+        result = {"status": "saved", "type": "new_item", "item": item.name, "unit": item.unit, "price": records.num(item.price)}
+        if payload["quantity"]:
+            item.stock += payload["quantity"]
+            row = StockEntry(item=item, quantity=payload["quantity"])
+            session.add(row)
+            session.flush()
+            result |= {"entry_id": f"stock-{row.id}", "quantity": records.num(row.quantity), "stock_now": records.num(item.stock)}
+        return result
     if payload.get("new_customer"):
         payload = {**payload, "customer_id": added_customer(session, payload["new_customer"])}
     if kind in ("bill", "delivery"):
@@ -410,12 +455,19 @@ def propose(kind, args, conversation, turn):
             if existing:
                 return draft_result(existing)
             payload, snapshot, risks, error = prepare(session, kind, args)
+            if kind == "customer":  # an udhaar entry for them already asks, and adds them on the same yes
+                entry = next((draft for draft in pending(session, conversation)
+                              if json.loads(draft.payload).get("new_customer", "").casefold() == payload["name"].casefold()), None)
+                if entry:
+                    return draft_result(entry)
+            if error and error.get("reason") == "unknown_item" and kind == "bill":
+                return wait_for_item(session, conversation, error, args)
             if error:
                 return error
             # A revised proposal replaces prior unconfirmed work of the same kind.
             old = session.scalars(select(LedgerDraft).where(LedgerDraft.conversation == conversation,
                                   LedgerDraft.kind == kind, LedgerDraft.turn != turn, LedgerDraft.status == "pending")).all()
-            for draft in old:
+            for draft in old + same_name(session, conversation, kind, payload):
                 draft.status = "superseded"
             if old:
                 risks.append("बदला हुआ प्रस्ताव")
@@ -431,6 +483,56 @@ def propose(kind, args, conversation, turn):
             return draft_result(draft) | {"risks": risks}
     except (ValueError, KeyError, TypeError) as error:
         return rejected("invalid_entry", str(error))
+
+
+def same_name(session, conversation, kind, payload):
+    """Waiting questions this proposal makes stale: the same new item asked again (now with its quantity), or a
+    new customer that this udhaar entry adds anyway."""
+    if kind == "item":
+        name, field = payload["name"], "name"
+    elif payload.get("new_customer"):
+        name, field = payload["new_customer"], "name"
+        kind = "customer"
+    else:
+        return []
+    return [draft for draft in pending(session, conversation)
+            if draft.kind == kind and json.loads(draft.payload)[field].casefold() == name.casefold()]
+
+
+# Bills that wait for a new item, per conversation: {conversation: {item name: (args, time)}}. Once the owner's yes
+# adds the item, the bill is proposed again by code, so it needs no second request.
+waiting_bills: dict[str, dict[str, tuple[dict, float]]] = {}
+
+
+def same_item(names, spoken):
+    return best_match(spoken, dict.fromkeys(names, True)) is not None
+
+
+def wait_for_item(session, conversation, error, args):
+    waiting_bills.setdefault(conversation, {})[error["name"].casefold()] = (args, time.time())
+    asked = next((draft for draft in pending(session, conversation) if draft.kind == "item"
+                  and same_item([json.loads(draft.payload)["name"], json.loads(draft.payload)["name_en"]], error["name"])), None)
+    if asked:  # its yes adds the item; this bill is then read back
+        return draft_result(asked) | {"reason": "waits_for_new_item"}
+    return error
+
+
+def bills_after(added, conversation, turn):
+    """Propose again the bills that were waiting for items the owner has just added."""
+    results = []
+    for name, (args, at) in list(waiting_bills.get(conversation, {}).items()):
+        if time.time() - at > PENDING_SECONDS:
+            del waiting_bills[conversation][name]
+        elif any(same_item([item["item"], item["name_en"]], name) for item in added):
+            del waiting_bills[conversation][name]
+            results.append(propose("bill", args, conversation, turn))
+    return results
+
+
+def still_waiting(draft_ids):
+    with records.Session() as session:
+        return {draft.id for draft in session.scalars(select(LedgerDraft).where(LedgerDraft.id.in_(draft_ids),
+                                                                                 LedgerDraft.status == "pending"))}
 
 
 def draft_result(draft):
@@ -454,6 +556,13 @@ def pending(session, conversation):
     return active
 
 
+def waiting(conversation):
+    """Whether any entry in this conversation waits for the owner's yes."""
+    with records.Session() as session:
+        return any(draft.expires_at > now() for draft in session.scalars(select(LedgerDraft).where(
+            LedgerDraft.conversation == conversation, LedgerDraft.status == "pending")))
+
+
 def mark_delivered(conversation, turn):
     """Called only once the response has been successfully sent through TTS."""
     with writing() as session:
@@ -462,85 +571,33 @@ def mark_delivered(conversation, turn):
                 draft.delivered = True
 
 
-YES = {"yes", "haan", "han", "haan kar do", "haan likh do", "theek hai", "thik hai", "kar do", "confirm", "हाँ", "हां", "हाँ कर दो", "हां कर दो", "हाँ लिख दो", "हां लिख दो", "ठीक है", "सही है", "कर दो", "कर दीजिए", "ಹೌದು", "ஆம்", "হ্যাঁ"}
-NO = {"no", "nahi", "nahin", "नहीं", "नही", "cancel", "रद्द करो", "मत करो"}
-DEFER = {"ruko", "baad mein", "baad mein batata hoon", "रुको", "बाद में", "बाद में बताता हूँ", "बाद में बताऊंगा"}
-REPEAT = {"repeat", "repeat karo", "dobara", "दोहराओ", "फिर से सुनाओ", "दोबारा बोलो"}
-# Undo is "undo" or last + entry + remove, in either script ("लास्ट एंट्री हटा दो", "last entry hata do", "undo कर दो"),
-# with nothing else said. Missing "लास्ट एंट्री" sent the request to the agents, and memory took "entry" for a note.
-UNDO_WORDS = {"undo", "अनडू"}
-LAST = {"last", "लास्ट", "पिछली", "पिछला", "आखिरी", "आख़िरी", "akhri", "aakhri", "pichhli", "pichli", "previous"}
-ENTRY = {"entry", "एंट्री", "इंट्री", "एन्ट्री"}
-REMOVE = {"हटा", "हटाओ", "हटाइए", "hata", "hatao", "delete", "डिलीट", "cancel", "कैंसल", "मिटा", "मिटाओ", "remove"}
-
-
-# A reply made only of these words is a plain yes or no ("हाँ सही है", "हाँ जी कर दो", "नहीं रहने दो"), also in Kannada,
-# Tamil and Bengali, since kiro now asks in the owner's language.
-# Anything else, like "नहीं, 3 मैगी थी", is a new request for the agent.
-AFFIRM = {"yes", "haan", "han", "haa", "हाँ", "हां", "हा", "ok", "okay", "ओके", "confirm", "सही", "sahi", "ठीक", "theek",
-          "thik", "बिल्कुल", "बिलकुल", "bilkul",
-          "ಹೌದು", "ಸರಿ", "ಓಕೆ", "ಆಯ್ತು", "ஆம்", "ஆமா", "ஆமாம்", "சரி", "ஓகே", "হ্যাঁ", "হাঁ", "ঠিক", "ওকে"}
-NEGATE = {"no", "nahi", "nahin", "नहीं", "नही", "cancel", "रद्द", "मत", "mat", "रहने", "गलत", "galat",
-          "ಬೇಡ", "ಇಲ್ಲ", "வேண்டாம்", "இல்லை", "இல்ல", "না", "বাতিল"}
-FILLER = {"है", "hai", "जी", "ji", "कर", "kar", "करो", "karo", "दो", "do", "दीजिए", "dijiye", "लिख", "likh", "लो", "lo",
-          "सेव", "save", "it", "अच्छा", "acha", "achha", "please", "यह", "ये", "ya", "भाई", "bhai", "एकदम", "ekdam",
-          "ಮಾಡಿ", "ಸೇವ್", "பண்ணுங்க", "சேவ்", "আছে", "করো", "করুন", "সেভ"}
-
-
-def control_text(text):
-    """The owner's words without punctuation, greetings or the wake word, wherever it was said."""
-    words = re.sub(r"[,.!?:;।]+", " ", text.casefold()).split()
-    return " ".join(word for word in words if word not in settings["wake_words"] and word not in ("hey", "hi", "हे"))
-
-
-def only(action, strong):
-    words = action.split()
-    return bool(words) and all(word in strong or word in FILLER for word in words) and any(word in strong for word in words)
-
-
-def is_yes(action):
-    return action in YES or only(action, AFFIRM)
-
-
-def is_undo(action):
-    words = set(action.split())
-    allowed = UNDO_WORDS | LAST | ENTRY | REMOVE | FILLER | {"वाली", "वाला", "wali", "wala", "वो", "wo"}
-    return bool(words) and words <= allowed and bool(words & UNDO_WORDS or (words & LAST and words & ENTRY and words & REMOVE))
-
-
-def respond(conversation, turn, text):
-    """Handle explicit controls without Prism/LLM; None means a normal request."""
-    action = control_text(text)
-    if action.startswith(("ruko ", "रुको ")) or "baad mein bata" in action or "बाद में बता" in action:
-        action = "ruko"
-    elif is_yes(action):
-        action = "yes"
-    elif only(action, NEGATE):
-        action = "no"
-    if is_undo(action):
-        return undo(conversation)
+def respond(conversation, turn, action):
+    """Carries out the owner's reply to the entries waiting for a yes, as Prism read it (agent/router.py): yes saves
+    the entries kiro just read out, no cancels them, wait parks them, repeat reads them out again. set_aside: the
+    owner said something new instead, so the entries are read out again before a later yes counts.
+    None means nothing to say: the turn goes on to the agent."""
     with writing() as session:
         drafts = pending(session, conversation)
-        if action not in YES | NO | DEFER | REPEAT:
-            # A later unrelated answer must not silently approve an older readback.
+        if action == "set_aside":
             for draft in drafts:
                 draft.delivered = False
             return None
         if not drafts:
-            return rejected("no_pending_draft", "अभी कुछ भी पक्का करने के लिए बाकी नहीं है। बताइए, क्या लिखना है?") if action in YES | REPEAT else None
+            return rejected("no_pending_draft", "अभी कुछ भी पक्का करने के लिए बाकी नहीं है। बताइए, क्या लिखना है?") \
+                if action in ("yes", "repeat") else None
         # A yes or no answers the entries kiro just read out in full; others still waiting are asked about next.
         heard = [draft for draft in drafts if draft.expanded and draft.delivered and draft.readback_turn != turn]
         waiting = [draft for draft in drafts if draft not in heard]
-        if action in NO and heard and waiting:
+        if action == "no" and heard and waiting:
             for draft in heard:
                 draft.status = "cancelled"
             return {"status": "deferred", "question": "ठीक है, वह एंट्री नहीं लिखी। " + ask_again(waiting, turn),
                     "draft_ids": [d.id for d in heard]}
-        if action in NO | DEFER:
+        if action in ("no", "wait"):
             for draft in drafts:
-                draft.status = "cancelled" if action in NO else "parked"
+                draft.status = "cancelled" if action == "no" else "parked"
             return {"status": "deferred", "question": "ठीक है, बहीखाते में कुछ नहीं बदला। बाद में पूरी जानकारी देकर एंट्री कर सकते हैं।", "draft_ids": [d.id for d in drafts]}
-        if action in REPEAT or not heard:
+        if action == "repeat" or not heard:
             for draft in drafts:
                 draft.expanded, draft.delivered, draft.readback_turn = True, False, turn
                 draft.readback = fresh_readback(draft)
@@ -553,8 +610,11 @@ def respond(conversation, turn, text):
                     row.status = "stale"
                 return rejected("stale_draft", "स्टॉक, कीमत या खाते का रिकॉर्ड बदल गया है। एंट्री फिर से बताइए ताकि नया हिसाब पढ़ सकूँ।")
         results = [committed(session, draft) for draft in heard]
-        return {"status": "saved", "type": "confirmation", "entries": results,
-                **({"next": "एक और एंट्री बाकी है। " + ask_again(waiting, turn)} if waiting else {})}
+        result = {"status": "saved", "type": "confirmation", "entries": results,
+                  **({"next": "एक और एंट्री बाकी है। " + ask_again(waiting, turn)} if waiting else {})}
+    added = [{"item": entry["item"], "name_en": json.loads(draft.payload)["name_en"]}
+             for draft, entry in zip(heard, results) if entry["type"] == "new_item"]
+    return result | ({"followups": bills_after(added, conversation, turn)} if added else {})
 
 
 def ask_again(drafts, turn):
@@ -562,7 +622,8 @@ def ask_again(drafts, turn):
     for draft in drafts:
         draft.expanded, draft.delivered, draft.readback_turn = True, False, turn
         draft.readback = fresh_readback(draft)
-    return " ".join(draft.readback for draft in drafts) + (" ये भी सेव कर दूँ?" if len(drafts) > 1 else " यह भी सेव कर दूँ?")
+    text = " ".join(draft.readback for draft in drafts)
+    return text if text.endswith("?") else text + (" ये भी सेव कर दूँ?" if len(drafts) > 1 else " यह भी सेव कर दूँ?")
 
 
 def undo(conversation):

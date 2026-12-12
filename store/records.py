@@ -1,6 +1,6 @@
 """What kiro can do with the shop's records. Each function saves or reads, and returns a structured result (a dict).
 
-Results always have "status": "saved", "not_saved", "ok" (for reads) or "not_found".
+Results always have "status": "saved", "not_saved", "ok" (for reads), "not_in_list" (an item lookup) or "not_found".
 Every saved entry gets an id like sale-12, stock-5 or udhaar-3, so a mistake can be fixed later with correct_entry.
 Money is in rupees.
 """
@@ -38,11 +38,12 @@ def find_customer(session, spoken: str) -> Customer | None:
 
 
 def unknown_item(session, spoken: str) -> dict:
+    similar = close_names(spoken, list(session.scalars(select(Item.name))))
+    guess = f"क्या आपका मतलब {' या '.join(similar[:2])} है? " if similar else ""
     return {
-        "status": "not_saved", "reason": "unknown_item", "name": spoken,
-        "similar": close_names(spoken, list(session.scalars(select(Item.name)))),
-        "next": "Ask the shopkeeper if he meant one of the similar items, or if it's a new item. For a new item, "
-                "ask its unit and selling price; after he answers, call add_item, then save again.",
+        "status": "not_saved", "reason": "unknown_item", "name": spoken, "similar": similar,
+        "question": f"{spoken} सामान की सूची में नहीं है। {guess}नया सामान है तो एक का दाम और इकाई बताइए, पीस, पैकेट या किलो।",
+        "next": "The shop code asks the owner whether this is a new item. Don't ask again; carry on with the request's other writes.",
     }
 
 
@@ -383,7 +384,9 @@ def check_stock(item: str | None = None) -> dict:
         if item:
             found = find_item(session, item)
             if found is None:
-                return {**unknown_item(session, item), "status": "not_found"}
+                similar = unknown_item(session, item)["similar"]
+                return {"status": "not_in_list", "item": item, "similar": similar,
+                        "next": "This item is not in the shop's list (Known items)."}
             return {"status": "ok", **item_info(found)}
         items = session.scalars(select(Item).order_by(Item.name_en)).all()
         return {"status": "ok", "items": [item_info(i) for i in items],

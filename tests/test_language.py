@@ -24,6 +24,15 @@ class LanguageTests(unittest.IsolatedAsyncioTestCase):
         set_reply_language.invoke({'name': 'English'})
         self.assertEqual(language.current(), 'en-IN')
 
+    def test_a_language_kiro_cant_speak_is_refused_and_the_current_one_stays(self):
+        set_reply_language.invoke({'name': 'tamil'})
+        result = json.loads(set_reply_language.invoke({'name': 'Kashmiri'}))
+        self.assertEqual(result['status'], 'unsupported')
+        reply = memory_reply(result)
+        self.assertIn('नहीं बोल सकती', reply)
+        self.assertIn('तमिल में ही', reply)
+        self.assertEqual(language.current(), 'ta-IN')
+
     async def test_a_translation_that_changes_a_number_is_not_spoken(self):
         hindi = 'आज 2500 रुपये की बिक्री हुई।'
         for translated, spoken in [('Today sales were 2,500 rupees.', 'Today sales were 2,500 rupees.'),

@@ -23,7 +23,7 @@ def customer_matches(session, spoken):
 
 def customer_error(matches, spoken):
     if not matches:
-        return rejected("unknown_customer", f"{spoken} नाम का कोई ग्राहक अभी नहीं है। उन्हें नया ग्राहक जोड़ दूँ?", name=spoken)
+        return rejected("unknown_customer", f"{spoken} नाम का कोई ग्राहक नहीं मिला। नाम एक बार फिर बताइए।", name=spoken)
     candidates = [{"id": c.id, "name": c.name, "balance": int(c.udhaar_balance) if float(c.udhaar_balance).is_integer() else round(c.udhaar_balance, 2)} for c in matches]
     return rejected("ambiguous_customer", "कौन से ग्राहक? " + " या ".join(
         f"{c['name']}, जिनका {c['balance']} रुपये बकाया है" for c in candidates), candidates=candidates)

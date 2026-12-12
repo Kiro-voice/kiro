@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from store.models import Base, Sale
+from store.models import Base, Customer, Sale
 from store.seed import add_demo_data
 from voice.config import settings
 
@@ -50,9 +50,10 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         self.initial_sales = self.sale_count()
 
     async def run_agent(self, routes, models, text='2 Maggi cash beche', turn='one', followup=False, off_topic=False,
-                        not_for_kiro=False, addressed=True):
+                        not_for_kiro=False, addressed=True, answer=None):
+        kind = answer or ('not_for_kiro' if not_for_kiro else 'answer' if followup else 'request')
         decision = {'specialists': routes, 'probabilities': {}, 'uncertain': False, 'input_tokens': 50, 'followup': followup,
-                    'off_topic': off_topic, 'not_for_kiro': not_for_kiro}
+                    'off_topic': off_topic, 'not_for_kiro': not_for_kiro, 'answer': answer, 'turn': kind}
         with patch.object(self.module.router, 'route', AsyncMock(return_value=decision)), \
                 patch.object(self.module.specialists, 'model', side_effect=lambda name: models[name]):
             return [event async for event in self.module.graph.astream({'text': text, 'addressed': addressed},
@@ -162,7 +163,7 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         await self.run_agent(['inventory'], {'inventory': first}, text='100 Maggi stock aaye')
         self.module.transactions.mark_delivered('test', 'one')
         second = self.model(call('stock_in', {'item': 'Maggi', 'quantity': 100, 'more_to_save': False}))
-        events = await self.run_agent(['sales', 'inventory'], {'inventory': second}, text='haan', turn='two', followup=True)
+        events = await self.run_agent(['sales', 'inventory'], {'inventory': second}, text='haan', turn='two', answer='yes')
         self.assertFalse(any(e['type']=='specialist' for e in events))
         self.assertTrue(any(e['type']=='transaction' and e['result']['status']=='saved' for e in events))
         second.ainvoke.assert_not_called()
@@ -203,6 +204,33 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         events = await self.run_agent(['sales'],{'sales':model},text='Sharma ji 2500 udhaar ke deke gaye', turn='two')
         self.assertEqual(self.records.udhaar_list('Sharma')['owes'],400)
         self.assertIn('नया उधार',events[-1]['text'])
+
+    async def test_an_acknowledgement_or_talk_not_for_kiro_gets_no_reply_and_no_agent(self):
+        self.module.context.remember('test', '<request>', 'ठीक है, बिक्री सेव कर दी।', ['sales'], [])
+        for turn, kind in (('two', 'acknowledge'), ('three', 'not_for_kiro')):
+            with patch.object(self.module.specialists, 'model') as model:
+                events = await self.run_agent(['sales'], {}, text='<words>', turn=turn, answer=kind)
+            model.assert_not_called()
+            self.assertEqual([e['text'] for e in events if e['type'] in ('say', 'answer')], [''], kind)
+        # kept for the router's next decision, never as dialogue for the specialists
+        self.assertEqual(len(self.module.context.recent('test')), 1)
+        self.assertEqual(len(self.module.context.recent('test', overheard=True)), 3)
+
+    async def test_undo_from_prism_removes_the_last_entry_without_the_agent(self):
+        await self.run_agent(['sales'], {'sales': self.model(call('record_sale', {'item': 'Maggi', 'quantity': 2, 'more_to_save': False}))})
+        self.assertEqual(self.sale_count(), self.initial_sales + 1)
+        events = await self.run_agent(['sales'], {}, text='<words asking to undo>', turn='two', answer='undo')
+        self.assertEqual(self.sale_count(), self.initial_sales)
+        self.assertIn('पिछली एंट्री हटा दी', events[-1]['text'])
+
+    async def test_a_count_of_items_is_never_filed_as_rupees_of_udhaar(self):
+        model = self.model(call('add_udhaar', {'customer': 'Sharma', 'amount': 2, 'more_to_save': False}),
+                           call('record_bill', {'items': [{'item': 'Bisleri', 'quantity': 2}], 'customer': 'Sharma',
+                                                'payments': [{'method': 'udhaar', 'amount': None, 'quote': 'उधार'}], 'more_to_save': False}))
+        events = await self.run_agent(['sales'], {'sales': model}, text='शर्मा जी के नाम पे 2 Bisleri उधार note कर लेना')
+        rejected = next(e for e in events if e['type'] == 'tool' and e['name'] == 'add_udhaar')
+        self.assertIn('amount_is_a_quantity', rejected['result'])
+        self.assertEqual(self.records.udhaar_list('Sharma')['owes'], 340)  # 300 + two Bisleri at 20, not 302
 
     async def test_repayment_saves_at_once_with_a_short_reply(self):
         model = self.model(call('udhaar_paid',{'customer':'Sharma','amount':100,'more_to_save':False}))
@@ -255,7 +283,7 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.records.check_stock('Maggi')['stock'],30)
         self.assertTrue(any(e['type']=='tool' and 'item_already_exists' in e['result'] for e in events))
         self.module.transactions.mark_delivered('test','one')
-        events = await self.run_agent([], {}, text='हाँ, कर दो', turn='two')
+        events = await self.run_agent([], {}, text='हाँ, कर दो', turn='two', answer='yes')
         self.assertTrue(any(e['type']=='transaction' and e['result']['status']=='saved' for e in events))
         self.assertEqual(self.records.check_stock('Maggi')['stock'],42)
 
@@ -330,11 +358,74 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         answer = events[-1]['text']
         self.assertLess(answer.index('बिक्री सेव कर दी'), answer.index('किसके नाम'))
 
-    async def test_plain_yes_confirms_a_new_item_even_when_prism_misses_the_followup(self):
-        add = call('add_item', {'name': 'डाइट कोक', 'name_en': 'Diet Coke', 'unit': 'पीस', 'price': 50})
-        first = self.model(add)
-        events = await self.run_agent(['inventory'], {'inventory': first}, text='Diet Coke रखेंगे, 50 रुपये का एक')
-        self.assertIn('डाइट कोक नया सामान है, 50 रुपये प्रति पीस', events[-1]['text'])
-        second = self.model(add, AIMessage(''))
-        events = await self.run_agent(['inventory'], {'inventory': second}, text='हाँ जी', turn='two', followup=False)
-        self.assertIn('डाइट कोक जोड़ दिया', events[-1]['text'])
+    async def test_prisms_yes_adds_a_new_item_with_its_stock_and_no_specialist_runs(self):
+        add = call('add_item', {'name': 'पनीर', 'name_en': 'Paneer', 'unit': 'पैकेट', 'price': 90, 'quantity': 6})
+        events = await self.run_agent(['inventory'], {'inventory': self.model(add)}, text='<new item> 6 पैकेट आया, 90 का एक')
+        self.assertIn('पनीर नया सामान है, 90 रुपये प्रति पैकेट। जोड़कर 6 पैकेट स्टॉक में लिख दूँ?', events[-1]['text'])
+        self.module.transactions.mark_delivered('test', 'one')
+        events = await self.run_agent(['inventory'], {}, text='<any words agreeing>', turn='two', answer='yes')
+        self.assertEqual(events[-1]['text'], 'ठीक है, पनीर जोड़ दिया, 90 रुपये प्रति पैकेट, और 6 पैकेट स्टॉक में लिख दिए।')
+        self.assertEqual(self.records.check_stock('Paneer')['stock'], 6)
+
+    async def test_a_yes_word_is_not_a_yes_when_prism_hears_something_else(self):
+        add = call('add_customer', {'name': 'सुनील'})
+        await self.run_agent(['sales'], {'sales': self.model(add)}, text='सुनील का नया खाता बनाओ')
+        self.module.transactions.mark_delivered('test', 'one')
+        events = await self.run_agent(['general'], {'general': self.model(AIMessage('जी, बताइए।'))}, text='हाँ', turn='two', answer='other')
+        self.assertFalse(any(event['type'] == 'transaction' and event['result']['status'] == 'saved' for event in events))
+        with self.session() as session:
+            self.assertIsNone(session.scalar(select(Customer).where(Customer.name == 'सुनील')))
+
+    async def test_a_yes_with_a_new_request_saves_first_then_the_specialist_does_only_the_rest(self):
+        udhaar = call('add_udhaar', {'customer': 'सुनील', 'amount': 50, 'more_to_save': False})
+        events = await self.run_agent(['sales'], {'sales': self.model(udhaar)}, text='सुनील को 50 उधार दिए')
+        self.assertIn('सुनील नए ग्राहक हैं। उन्हें जोड़कर 50 रुपये उधार लिख दूँ?', events[-1]['text'])
+        self.module.transactions.mark_delivered('test', 'one')
+        sale = self.model(call('record_sale', {'item': 'Maggi', 'quantity': 2, 'more_to_save': False}), AIMessage(''))
+        events = await self.run_agent(['sales'], {'sales': sale}, text='<yes> और 2 Maggi भी बिकी', turn='two', answer='yes_and_more')
+        self.assertEqual(self.records.udhaar_list('सुनील')['owes'], 50)
+        self.assertEqual(self.sale_count(), self.initial_sales + 1)
+        prompt = sale.ainvoke.await_args_list[0].args[0]
+        self.assertTrue(any('already saved' in message.content for message in prompt))
+        self.assertIn('सुनील का उधार सेव कर दिया', events[-1]['text'])
+        self.assertIn('बिक्री सेव कर दी', events[-1]['text'])
+
+    async def test_a_sale_waiting_for_a_new_item_is_read_back_after_the_item_is_added(self):
+        bill = call('record_bill', {'items': [{'item': 'पनीर', 'quantity': 1}], 'payments': [], 'customer': None})
+        events = await self.run_agent(['sales'], {'sales': self.model(bill)}, text='1 पनीर बिका')
+        self.assertIn('पनीर सामान की सूची में नहीं है', events[-1]['text'])
+        self.assertNotIn('ग्राहक', events[-1]['text'])
+        add = call('add_item', {'name': 'पनीर', 'name_en': 'Paneer', 'unit': 'पैकेट', 'price': 90})
+        events = await self.run_agent(['sales'], {'inventory': self.model(add), 'sales': self.model(bill)},
+                                      text='नया है, 90 का पैकेट', turn='two', followup=True)
+        self.assertEqual(events[-1]['text'], 'पनीर नया सामान है, 90 रुपये प्रति पैकेट। इसे जोड़ दूँ?')  # asked once
+        self.module.transactions.mark_delivered('test', 'two')
+        events = await self.run_agent([], {}, text='<yes>', turn='three', answer='yes')
+        # the new item has no stock yet, so the sale is read out for a yes instead of saved straight away
+        self.assertIn('पनीर जोड़ दिया', events[-1]['text'])
+        self.assertIn('1 पैकेट पनीर 90 रुपये, कुल 90 रुपये नकद', events[-1]['text'])
+        self.module.transactions.mark_delivered('test', 'three')
+        await self.run_agent([], {}, text='<yes>', turn='four', answer='yes')
+        self.assertEqual(self.sale_count(), self.initial_sales + 1)
+
+    async def test_an_udhaar_entry_for_a_new_customer_asks_once_even_with_add_customer(self):
+        both = AIMessage('', tool_calls=[
+            {'name': 'add_customer', 'args': {'name': 'सुनील'}, 'id': 'one', 'type': 'tool_call'},
+            {'name': 'add_udhaar', 'args': {'customer': 'सुनील', 'amount': 50, 'more_to_save': False}, 'id': 'two', 'type': 'tool_call'}])
+        events = await self.run_agent(['sales'], {'sales': self.model(both)}, text='सुनील नया है, उसको 50 उधार दो')
+        self.assertEqual(events[-1]['text'], 'सुनील नए ग्राहक हैं। उन्हें जोड़कर 50 रुपये उधार लिख दूँ?')
+
+    async def test_a_question_reaching_inventory_is_answered_from_its_lookup(self):
+        model = self.model(call('check_stock', {'item': 'Maggi'}), AIMessage('मैगी 15 रुपये प्रति पैकेट है।'))
+        events = await self.run_agent(['inventory'], {'inventory': model}, text='Maggi का दाम बताओ')
+        self.assertEqual(events[-1]['text'], 'मैगी 15 रुपये प्रति पैकेट है।')
+
+    async def test_an_entry_the_yes_just_saved_is_not_written_again(self):
+        udhaar = call('add_udhaar', {'customer': 'सुनील', 'amount': 50, 'more_to_save': False})
+        await self.run_agent(['sales'], {'sales': self.model(udhaar)}, text='सुनील को 50 उधार दिए')
+        self.module.transactions.mark_delivered('test', 'one')
+        again = self.model(udhaar, call('record_sale', {'item': 'Maggi', 'quantity': 1, 'more_to_save': False}), AIMessage(''))
+        events = await self.run_agent(['sales'], {'sales': again}, text='<yes> और 1 Maggi', turn='two', answer='yes_and_more')
+        self.assertTrue(any(e['type'] == 'tool' and 'already_saved' in e['result'] for e in events))
+        self.assertEqual(self.records.udhaar_list('सुनील')['owes'], 50)
+        self.assertEqual(self.sale_count(), self.initial_sales + 1)

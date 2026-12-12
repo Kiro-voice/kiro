@@ -47,6 +47,14 @@ class PaymentEvidenceTests(unittest.TestCase):
         error, _ = self.check({'upi': 1}, {'upi': '1 UPI'}, '101 रुपये UPI मिला')
         self.assertEqual(error['reason'], 'payment_evidence_missing')
 
+    def test_a_quote_not_in_the_owners_words_is_answered_with_their_own_word(self):
+        error, _ = self.check({'items': [{'item': 'बिसलेरी', 'quantity': 2}], 'udhaar': 'rest', 'customer': 'यश'},
+                              {'udhaar': 'उधार पे'}, 'यश के नाम पे 2 Bisleri उधार note कर लेना')
+        self.assertEqual(error['reason'], 'payment_evidence_missing')
+        self.assertIn('“उधार”', error['next'])
+        self.assertEqual(self.check({'items': [{'item': 'बिसलेरी', 'quantity': 2}], 'udhaar': 'rest', 'customer': 'यश'},
+                                    {'udhaar': 'उधार'}, 'यश के नाम पे 2 Bisleri उधार note कर लेना'), (None, []))
+
     def test_one_item_sold_two_ways_in_one_request_splits_by_quantity(self):
         text = '4 कोका-कोला और 1 अमूल बटर cash में बेचे और सौरव ने 2 अमूल बटर उधार लिए'
         cash = {'items': [{'item': 'कोका-कोला', 'quantity': 4}, {'item': 'अमूल बटर', 'quantity': 1}], 'cash': 'rest'}

@@ -15,7 +15,8 @@ from agent import memory
 
 HINDI = "hi-IN"
 # Sarvam's voice languages: name -> (code, name as kiro says it in Hindi)
-LANGUAGES = {"Hindi": ("hi-IN", "हिंदी"), "English": ("en-IN", "English"), "Bengali": ("bn-IN", "बंगाली"),
+# (English is "अंग्रेज़ी": with the word "English" in it, the translator left the confirmation in Hindi, 6 of 6 times)
+LANGUAGES = {"Hindi": ("hi-IN", "हिंदी"), "English": ("en-IN", "अंग्रेज़ी"), "Bengali": ("bn-IN", "बंगाली"),
              "Kannada": ("kn-IN", "कन्नड़"), "Tamil": ("ta-IN", "तमिल"), "Telugu": ("te-IN", "तेलुगु"),
              "Malayalam": ("ml-IN", "मलयालम"), "Marathi": ("mr-IN", "मराठी"), "Gujarati": ("gu-IN", "गुजराती"),
              "Punjabi": ("pa-IN", "पंजाबी"), "Odia": ("od-IN", "ओड़िया")}
@@ -34,7 +35,15 @@ def current() -> str:
 
 
 def choose(name: str) -> dict:
-    return memory.set_preference("reply_language", LANGUAGES[name][0]) | {"language": LANGUAGES[name][1]}
+    """Switches to the language the owner asked for. One kiro can't speak is refused, and the current one stays."""
+    known = next((known for known in LANGUAGES if known.casefold() == name.strip().casefold()), None)
+    if known is None:
+        spoken = ", ".join(hindi_name for _, hindi_name in LANGUAGES.values())
+        stays = LANGUAGES[NAMES[current()]][1]
+        return {"status": "unsupported", "requested": name, "language": None,
+                "question": f"माफ़ कीजिए, वह भाषा मैं अभी नहीं बोल सकती। मैं {spoken} में बात कर सकती हूँ। "
+                            f"तब तक {stays} में ही बात करती हूँ।"}
+    return memory.set_preference("reply_language", LANGUAGES[known][0]) | {"language": LANGUAGES[known][1]}
 
 
 def hindi(text: str) -> bool:

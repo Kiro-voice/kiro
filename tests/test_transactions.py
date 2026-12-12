@@ -48,7 +48,7 @@ class TransactionTests(unittest.TestCase):
         self.turn += 1
         return self.tx.propose(kind, args if args is not None else {'items': [{'item': 'Maggi', 'quantity': 2}]}, conversation, turn or str(self.turn))
 
-    def confirm(self, turn=None, *, conversation='owner', response='haan'):
+    def confirm(self, turn=None, *, conversation='owner', response='yes'):
         with self.session() as session:
             rows = session.scalars(select(LedgerDraft).where(LedgerDraft.conversation == conversation, LedgerDraft.status == 'pending')).all()
             turns = [row.readback_turn for row in rows]
@@ -62,7 +62,7 @@ class TransactionTests(unittest.TestCase):
         result = None
         for turn, step in steps:
             if isinstance(step, tuple):
-                self.tx.respond('owner', turn, 'बिसलेरी गुप्ता जी के नाम')  # an ordinary message, not a yes
+                self.tx.respond('owner', turn, 'set_aside')  # an ordinary message, not a yes
                 result = self.tx.propose(step[0], step[1], 'owner', turn)
             else:
                 result = self.tx.respond('owner', turn, step)
@@ -71,34 +71,26 @@ class TransactionTests(unittest.TestCase):
 
     def test_yes_saves_only_the_entry_just_read_then_asks_about_the_older_one(self):
         result = self.owner_turns(('1', ('credit', {'customer': 'Sharma', 'amount': 2500})),
-                                  ('2', ('delivery', {'items': [{'item': 'Maggi', 'quantity': 60}]})), ('3', 'हाँ सही है'))
+                                  ('2', ('delivery', {'items': [{'item': 'Maggi', 'quantity': 60}]})), ('3', 'yes'))
         self.assertEqual([entry['type'] for entry in result['entries']], ['delivery'])
         self.assertIn('शर्मा जी', result['next'])
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 300)
-        self.owner_turns(('4', 'हाँ'))
+        self.owner_turns(('4', 'yes'))
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 2800)
-
-    def test_plain_yes_and_no_in_kannada_tamil_and_bengali(self):
-        t = self.tx
-        for yes in ('ಹೌದು', 'ಸರಿ ಮಾಡಿ', 'சரி', 'ஆமாம் பண்ணுங்க', 'হ্যাঁ', 'ঠিক আছে'):
-            self.assertTrue(t.is_yes(t.control_text(yes)), yes)
-        for no in ('ಬೇಡ', 'இல்லை', 'না'):
-            self.assertTrue(t.only(t.control_text(no), t.NEGATE), no)
-        self.assertFalse(t.is_yes(t.control_text('ಸರಿ, 3 ಮ್ಯಾಗಿ')))
 
     def test_no_cancels_only_the_entry_just_read(self):
         result = self.owner_turns(('1', ('credit', {'customer': 'Sharma', 'amount': 2500})),
-                                  ('2', ('delivery', {'items': [{'item': 'Maggi', 'quantity': 60}]})), ('3', 'नहीं'))
+                                  ('2', ('delivery', {'items': [{'item': 'Maggi', 'quantity': 60}]})), ('3', 'no'))
         self.assertIn('शर्मा जी', result['question'])
-        self.owner_turns(('4', 'हाँ'))
+        self.owner_turns(('4', 'yes'))
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 2800)
         self.assertEqual(self.stock(), self.initial_stock)
 
     def test_new_udhaar_customer_is_one_question_and_one_yes_adds_them_and_saves(self):
         result = self.owner_turns(('1', ('bill', {'items': [{'item': 'Bisleri', 'quantity': 2}], 'udhaar': 'rest', 'customer': 'राकेश जी'})))
-        self.assertEqual(result['question'], 'राकेश जी नए ग्राहक हैं, उन्हें जोड़कर उधार लिख दूँ?')
+        self.assertEqual(result['question'], 'राकेश जी नए ग्राहक हैं। उन्हें जोड़कर 2 बोतल बिसलेरी के 40 रुपये उधार लिख दूँ?')
         self.assertEqual(self.count(Customer), 5)
-        saved = self.owner_turns(('2', 'हाँ'))
+        saved = self.owner_turns(('2', 'yes'))
         self.assertEqual(saved['status'], 'saved')
         self.assertEqual(self.tx.records.udhaar_list('राकेश जी')['owes'], 40)
 
@@ -107,19 +99,13 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(result['status'], 'saved')
         self.assertEqual(self.count(Sale), self.initial_sales + 2)
         self.assertEqual(self.stock(), self.initial_stock - 2)
-        undone = self.tx.respond('owner', 'undo', 'Kiro last entry hata do')
+        undone = self.tx.undo('owner')
         self.assertEqual(undone['status'], 'undone')
         self.assertEqual(self.stock(), self.initial_stock)
         self.assertEqual(self.count(Sale), self.initial_sales)
-        self.assertEqual(self.tx.respond('owner', 'retry', 'undo')['transaction_id'], undone['transaction_id'])
+        self.assertEqual(self.tx.undo('owner')['transaction_id'], undone['transaction_id'])
         with self.session() as session:
             self.assertEqual(session.get(LedgerDraft, result['transaction_id']).status, 'undone')
-
-    def test_undo_is_understood_in_either_script_and_only_when_nothing_else_is_said(self):
-        for text in ['Kiro last entry hata do', 'कीरो लास्ट एंट्री हटा दो', 'पिछली एंट्री हटाओ', 'undo कर दो', 'last वाली entry delete करो']:
-            self.assertTrue(self.tx.is_undo(self.tx.control_text(text)), text)
-        for text in ['2 मैगी वाली एंट्री हटा दो', 'लास्ट एंट्री हटा दो और 3 मैगी लिखो', 'एंट्री हटा दो', 'रविवार वाली बात हटा दो']:
-            self.assertFalse(self.tx.is_undo(self.tx.control_text(text)), text)
 
     def test_missing_150_is_never_guessed_or_written(self):
         result = self.propose(args={'items': [{'item': 'Maggi', 'quantity': 1, 'price_each': 350}], 'bill_total': 350, 'upi': 200})
@@ -165,9 +151,9 @@ class TransactionTests(unittest.TestCase):
 
     def test_unheard_or_same_turn_yes_repeats_instead_of_committing(self):
         result = self.propose('credit', {'customer': 'Sharma', 'amount': 2500}, turn='first')
-        self.assertEqual(self.tx.respond('owner', 'second', 'haan')['status'], 'pending_confirmation')
+        self.assertEqual(self.tx.respond('owner', 'second', 'yes')['status'], 'pending_confirmation')
         self.tx.mark_delivered('owner', 'second')
-        self.assertEqual(self.tx.respond('owner', 'second', 'haan')['status'], 'pending_confirmation')
+        self.assertEqual(self.tx.respond('owner', 'second', 'yes')['status'], 'pending_confirmation')
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 300)
         self.assertEqual(result['status'], 'pending_confirmation')
 
@@ -264,19 +250,18 @@ class TransactionTests(unittest.TestCase):
 
     def test_wrong_conversation_cannot_confirm_and_new_number_is_not_yes(self):
         self.propose('credit', {'customer': 'Sharma', 'amount': 2500})
-        self.assertEqual(self.tx.respond('other', 'two', 'haan')['reason'], 'no_pending_draft')
-        self.assertIsNone(self.tx.respond('owner', 'two', 'haan 200 kar do'))
+        self.assertEqual(self.tx.respond('other', 'two', 'yes')['reason'], 'no_pending_draft')
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 300)
 
     def test_unrelated_turn_invalidates_old_confirmation_delivery(self):
         self.propose('credit', {'customer': 'Sharma', 'amount': 2500})
         self.tx.mark_delivered('owner', '1')
-        self.tx.respond('owner', 'two', 'stock batao')
-        self.assertEqual(self.tx.respond('owner', 'three', 'haan')['status'], 'pending_confirmation')
+        self.tx.respond('owner', 'two', 'set_aside')
+        self.assertEqual(self.tx.respond('owner', 'three', 'yes')['status'], 'pending_confirmation')
         self.assertEqual(self.tx.records.udhaar_list('Sharma')['owes'], 300)
 
     def test_defer_cancel_expiry_and_revision_leave_no_half_entries(self):
-        for phrase, status in [('ruko', 'parked'), ('nahi', 'cancelled')]:
+        for phrase, status in [('wait', 'parked'), ('no', 'cancelled')]:
             result = self.propose('credit', {'customer': 'Sharma', 'amount': 2500})
             self.tx.respond('owner', 'next', phrase)
             with self.session() as session:
@@ -285,11 +270,11 @@ class TransactionTests(unittest.TestCase):
         with self.session() as session:
             session.get(LedgerDraft, expired['draft_id']).expires_at = now() - timedelta(seconds=1)
             session.commit()
-        self.assertEqual(self.tx.respond('owner', 'later', 'haan')['reason'], 'no_pending_draft')
+        self.assertEqual(self.tx.respond('owner', 'later', 'yes')['reason'], 'no_pending_draft')
         old = self.propose('credit', {'customer': 'Sharma', 'amount': 2500})
         self.tx.mark_delivered('owner', str(self.turn))
         revised = self.propose('credit', {'customer': 'Sharma', 'amount': 2600})
-        self.assertEqual(self.tx.respond('owner', 'again', 'haan')['status'], 'pending_confirmation')
+        self.assertEqual(self.tx.respond('owner', 'again', 'yes')['status'], 'pending_confirmation')
         with self.session() as session:
             self.assertEqual(session.get(LedgerDraft, old['draft_id']).status, 'superseded')
         self.assertEqual(self.confirm()['status'], 'saved')

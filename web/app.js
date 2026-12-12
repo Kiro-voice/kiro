@@ -161,7 +161,7 @@ function renderMessages() {
   const container = document.querySelector('#messages');
   if (!container) return;
   const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 100;
-  container.innerHTML = state.messages.length ? state.messages.map(message => `<article class="message ${message.who}${message.ignored ? ' ignored' : ''}"><small>${message.who === 'you' ? 'You' : 'Kiro'}${message.ignored ? ' · Not meant for Kiro, no reply' : ''}</small><p>${esc(message.text)}</p></article>`).join('') : '<p class="transcript-empty">Your conversation will appear here as you speak. A simple cash sale doesn’t need a customer name.</p>';
+  container.innerHTML = state.messages.length ? state.messages.map(message => `<article class="message ${message.who}${message.ignored ? ' ignored' : ''}"><small>${message.who === 'you' ? 'You' : 'Kiro'}${message.ignored ? (message.acknowledged ? ' · Just an acknowledgement, no reply' : ' · Not meant for Kiro, no reply') : ''}</small><p>${esc(message.text)}</p></article>`).join('') : '<p class="transcript-empty">Your conversation will appear here as you speak. A simple cash sale doesn’t need a customer name.</p>';
   if (nearBottom) container.scrollTop = container.scrollHeight;
 }
 // The listening window: after "Kiro" (or a reply) no wake word is needed until this many seconds pass.
@@ -212,6 +212,9 @@ function handleEvent(event) {
     state.thinking = false; state.messages.forEach(message => { message.open = false; });
     // no reply at all: kiro decided the owner was talking to someone else
     if (event.type === 'reply_end' && state.messages.at(-1)?.who === 'you') state.messages.at(-1).ignored = true;
+  }
+  if (event.type === 'transaction' && event.result?.status === 'acknowledged' && state.messages.at(-1)?.who === 'you') {
+    state.messages.at(-1).acknowledged = true;
   }
   if (event.type === 'tool' || event.type === 'transaction') {
     let result;

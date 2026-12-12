@@ -1,4 +1,5 @@
 import importlib
+import json
 import os
 import unittest
 from datetime import datetime, timedelta
@@ -29,7 +30,6 @@ class QueryTests(unittest.TestCase):
             session.commit()
         self.enterContext(patch.object(self.queries, 'Session', self.session))
         self.enterContext(patch.object(self.records, 'Session', self.session))
-        self.tools.asked_about.clear()
 
     def test_date_report_uses_shop_midnight_and_separates_udhaar(self):
         start, end = self.queries.date_range('2001-01-01', '2001-01-01')
@@ -102,13 +102,26 @@ class QueryTests(unittest.TestCase):
         with self.session() as session:
             self.assertEqual(session.scalar(select(func.count()).select_from(Item)),20)
 
-    def test_later_message_without_yes_does_not_confirm_a_new_customer(self):
+    def test_a_new_customer_is_added_only_on_a_yes_to_that_question(self):
+        from store import transactions
         def config(turn, text):
-            return {'configurable': {'thread_id': 'owner', 'turn': turn, 'owner_text': text, 'allow_confirmation': True}}
-        self.assertFalse(self.tools.confirmed('customer', 'Suresh', config('one', 'Suresh ko udhaar do')))
-        self.assertFalse(self.tools.confirmed('customer', 'Suresh', config('two', 'Maggi kitni hai')))
-        self.assertFalse(self.tools.confirmed('customer', 'Suresh', config('three', 'nahi')))
-        self.assertTrue(self.tools.confirmed('customer', 'Suresh', config('four', 'haan')))
+            return {'configurable': {'thread_id': 'owner', 'turn': turn, 'owner_text': text, 'source_text': text}}
+        first = json.loads(self.tools.add_customer.invoke({'name': 'Suresh'}, config('one', 'Suresh ka naya khata banao')))
+        self.assertEqual(first['question'], 'Suresh नए ग्राहक हैं। उन्हें जोड़ दूँ?')
+        transactions.mark_delivered('owner', 'one')
+        self.assertIsNone(transactions.respond('owner', 'two', 'set_aside'))  # asked again later
+        self.assertEqual(transactions.respond('owner', 'three', 'yes')['status'], 'pending_confirmation')
+        transactions.mark_delivered('owner', 'three')
+        saved = transactions.respond('owner', 'four', 'yes')
+        self.assertEqual(saved['entries'][0], {'status': 'saved', 'type': 'new_customer', 'customer': 'Suresh',
+                                               'transaction_id': saved['entries'][0]['transaction_id']})
+        with self.session() as session:
+            self.assertIsNotNone(session.scalar(select(Customer).where(Customer.name == 'Suresh')))
+
+    def test_a_made_up_tiny_quantity_is_refused_as_a_quantity_not_an_amount(self):
+        from store import transactions
+        result = transactions.propose('delivery', {'items': [{'item': 'Maggi', 'quantity': 0.000001}]}, 'owner', 'one')
+        self.assertEqual(result['question'], 'मात्रा सही और शून्य से ज़्यादा बताइए।')
 
     def test_large_stock_entry_needs_yes_not_just_a_later_turn(self):
         def config(turn, text):
@@ -121,6 +134,6 @@ class QueryTests(unittest.TestCase):
         self.assertIn('pending_confirmation', second)
         self.assertEqual(self.records.check_stock('Maggi')['stock'], 30)
         transactions.mark_delivered('owner', 'two')
-        third = transactions.respond('owner', 'three', 'haan')
+        third = transactions.respond('owner', 'three', 'yes')
         self.assertEqual(third['status'], 'saved')
         self.assertEqual(self.records.check_stock('Maggi')['stock'], 130)

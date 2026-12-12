@@ -52,6 +52,13 @@ const freshPipeline = () => ({
 const msAfter = (message) => message.match(/\((\d+) ms after the turn ended\)/)?.[1];
 const ms = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${n} ms`);
 
+// What Prism read the turn as, when it isn't simply a new request
+const TURNS = { yes: "Yes to the read-back: code saves", yes_and_more: "Yes plus a new request: code saves, then",
+  no: "No to the read-back: code cancels", wait: "Hold it for later: code parks it", repeat: "Read it out again",
+  undo: "Undo the last entry: code removes it", acknowledge: "Just an acknowledgement: no reply",
+  unclear: "Unclear reply to the read-back: read out again",
+  change: "A correction to the read-back:", answer: "An answer to kiro's question:" };
+
 // Each server event moves the steps along.
 function step(p, event) {
   const set = (key, change) => ({ ...p, [key]: { ...p[key], ...change } });
@@ -66,12 +73,16 @@ function step(p, event) {
     return event.stage === "turn" ? { ...next, chance: result.probability ?? null } : next;
   }
   if (event.type === "transaction") return { ...p,
-    router: { state: "done", model: "Python", detail: "Confirmation / undo: no model call" },
+    // a reply to a confirmation was read by Prism (route event); undo and acknowledgements need no model
+    router: p.router.turn ? p.router : { state: "done", model: "Python", detail: event.result.status },
     agent: { state: "done", model: "Python", detail: event.result.status },
     tools: [...p.tools, { name: "transaction", result: event.result }] };
   if (event.type === "model") return set("agent", { model: event.model });
-  if (event.type === "route") return set("router", { state: "done", model: event.model,
-    detail: event.not_for_kiro || (event.off_topic && event.addressed === false) ? "Not meant for Kiro: no reply"
+  if (event.type === "route") return set("router", { state: "done", model: event.model, turn: event.turn,
+    detail: event.not_for_kiro ? "Not meant for Kiro: no reply"
+      : TURNS[event.turn] ? (TURNS[event.turn].endsWith(":") || event.turn === "yes_and_more"
+        ? `${TURNS[event.turn]} ${event.specialists.join(" → ")}` : TURNS[event.turn])
+      : event.not_for_kiro || (event.off_topic && event.addressed === false) ? "Not meant for Kiro: no reply"
       : event.off_topic ? "Not about the shop: fixed reply" : event.uncertain ? "Unclear request: clarification needed" : event.specialists.join(" → "), meta: ms(event.elapsed_ms) });
   if (event.type === "specialist") return set("agent", { state: "active", model: event.model,
     detail: `${event.name}: ${event.tools.join(", ") || "no tools"}` });
@@ -298,7 +309,8 @@ function App() {
         break;
       case "transaction":
         if (["saved", "undone"].includes(event.result.status)) setDbVersion((v) => v + 1);
-        addLog({ at: event.at, stage: "transaction", message: `${event.result.status}: ${event.result.question || "ledger updated atomically"}` });
+        addLog({ at: event.at, stage: "transaction", message: `${event.result.status}: ${event.result.question ||
+          (event.result.status === "acknowledged" ? "just an acknowledgement, nothing to answer: no reply" : "ledger updated atomically")}` });
         break;
       case "tool":
         if (event.result.includes('"status": "saved"')) setDbVersion((v) => v + 1);

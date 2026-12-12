@@ -17,7 +17,6 @@ from langgraph.graph import END, START, StateGraph
 from agent import context, language, router, specialists
 from agent.readback import read_back
 from agent.clarification import OUT_OF_SCOPE, QUESTIONS, blocked, memory_reply
-from agent.tools import asked_about
 from store.names import mentioned
 from store.records import shop_names
 from store import transactions
@@ -68,6 +67,21 @@ def about(call):
     return args.get("item") or args.get("customer") or args.get("name") or args.get("description") or ""
 
 
+def already_saved(call, receipts):
+    """The same sale, delivery or udhaar as an entry saved earlier in this turn: after "हाँ, और 1 <item> भी बिका",
+    the model wrote the bill the yes had just saved a second time."""
+    args = call["args"]
+    for receipt in receipts:
+        if receipt.get("type") in ("sale", "stock_in") and call["name"] in ("record_bill", "record_delivery"):
+            if any(line.get("quantity") == receipt["quantity"] and mentioned(line.get("item", ""), receipt["item"])
+                   for line in args.get("items") or []):
+                return True
+        elif receipt.get("type") in ("udhaar_given", "udhaar_paid") and call["name"] in ("add_udhaar", "udhaar_paid"):
+            if args.get("amount") == receipt["amount"] and mentioned(args.get("customer") or "", receipt["customer"]):
+                return True
+    return False
+
+
 PAYMENT_REASONS = {"payment_method_omitted", "payment_evidence_missing", "payment_quote_mismatch", "several_unstated_amounts"}
 
 
@@ -83,26 +97,28 @@ def stuck_question(call, reason):
     return f"{subject} वाली एंट्री अभी सेव नहीं हुई। इसे एक बार फिर बताइए।"
 
 
-ADDED = ("new_customer", "new_item")  # after these the model goes on to the entry that needed them
 WAITING = ("not_saved", "not_found", "clarification", "pending_confirmation")
 OUTCOMES = ("saved", *WAITING)  # a write's final result this turn; anything else goes back to the model
 
 
 def entry_reply(done, held, asks=()):
     """Short "saved" first, then a question for each entry still waiting. Questions a plain "हाँ" answers go
-    last, so a yes always answers the last thing kiro asked."""
-    saved = [f"{result['customer']} को जोड़ दिया।" if result.get("type") == "new_customer" else
-             f"{result['item']} जोड़ दिया, {result['price']:g} रुपये प्रति {result['unit']}।" if result.get("type") == "new_item"
-             else read_back(result) for result in done]
-    return " ".join((["ठीक है,"] if saved else []) + list(dict.fromkeys(saved)) + list(dict.fromkeys(held)) + list(dict.fromkeys(asks)))
+    last, so a yes always answers the last thing kiro asked. A question whose entry was replaced later in the
+    turn (the same new item asked again with its quantity) is left out."""
+    saved = [read_back(result) for result in done]
+    live = transactions.still_waiting([ask["draft_id"] for ask in asks]) if asks else set()
+    questions = [ask["question"] for ask in asks if ask["draft_id"] in live]
+    return " ".join((["ठीक है,"] if saved else []) + list(dict.fromkeys(saved)) + list(dict.fromkeys(held)) + list(dict.fromkeys(questions)))
+
+
+def control_answer(control):
+    """The reply to a yes, no or undo handled by code, with the read-back of any bill that was waiting for a
+    new item the yes just added."""
+    return " ".join([read_back(control), *(read_back(result) for result in control.get("followups", []))])
 
 
 def steer(call, result):
-    """What the model reads back: a waiting entry shouldn't stop the request's other writes, and a customer
-    just added should get the entry that was waiting for them."""
-    if result.get("type") in ADDED:
-        return {**result, "next": "Now make the entry the owner gave for it, e.g. the bill for this customer or the "
-                                  "delivery of this item, with the same quantities. If there was none, you are done."}
+    """What the model reads back: a waiting entry shouldn't stop the request's other writes."""
     if result.get("status") in WAITING and call["args"].get("more_to_save"):
         return {**result, "next": "This entry now waits for the owner; the shop code asks them. Don't act on it yet. "
                                   "Make the request's other writes now."}
@@ -110,7 +126,8 @@ def steer(call, result):
 
 
 def looked_up(messages):
-    return any(isinstance(message, ToolMessage) and json.loads(message.content).get("status") == "ok" for message in messages)
+    return any(isinstance(message, ToolMessage) and json.loads(message.content).get("status") in ("ok", "not_in_list")
+               for message in messages)
 
 
 class State(TypedDict, total=False):
@@ -132,66 +149,97 @@ class State(TypedDict, total=False):
     silent: bool
     done: list[dict]
     held: list[str]
-    asks: list[str]
+    asks: list[dict]
+    confirmed: list[str]
 
 
 async def triage(state: State, config):
-    conversation = config["configurable"]["thread_id"]
+    conversation, turn = config["configurable"]["thread_id"], config["configurable"]["turn"]
+    addressed = state.get("addressed", True)
     history = context.recent(conversation)
-    control = transactions.respond(conversation, config["configurable"]["turn"], state["text"])
-    if control is not None and not (control.get("reason") == "no_pending_draft" and asked_about.get(conversation)):
+    # One Prism call reads the turn: a request, an answer to kiro's question, a reply to an entry waiting for a yes,
+    # undo, a bare "okay", or talk that isn't for kiro. It sees the recent talk kiro stayed quiet for too.
+    start = time.perf_counter()
+    selection = await router.route(state["text"], context.recent(conversation, overheard=True), addressed,
+                                   transactions.waiting(conversation))
+    kind = selection["turn"]
+
+    def routed(**changes):
+        get_stream_writer()({"type": "route", "model": settings["router_model"], **selection, **changes,
+                             "addressed": addressed, "elapsed_ms": round((time.perf_counter() - start) * 1000)})
+
+    quiet = {"history": history, "routes": [], "index": 0, "answers": [], "receipts": [], "pending": [],
+             "controlled": True, "silent": True, "source_text": state["text"]}
+    # Talk with someone else, or chat about something unrelated without saying "Kiro": no reply
+    if kind == "not_for_kiro" or selection["off_topic"] and not addressed and kind == "request":
+        routed(not_for_kiro=True)
+        return quiet
+    if kind == "acknowledge":
+        routed()
+        get_stream_writer()({"type": "transaction", "result": {"status": "acknowledged", "reason": "nothing_to_answer"}})
+        return quiet
+    if kind == "undo":
+        control = transactions.undo(conversation)
+    elif kind in ("yes", "yes_and_more", "no", "wait", "repeat", "unclear"):  # unclear: read out again
+        control = transactions.respond(conversation, turn, {"yes_and_more": "yes", "unclear": "repeat"}.get(kind, kind))
+    else:  # something new: entries waiting for a yes are read out again before a later yes counts
+        control = transactions.respond(conversation, turn, "set_aside")
+    before, receipts = [], []
+    if kind == "yes_and_more" and control is not None and control.get("status") == "saved":
+        # "हाँ सेव करो और 2 मैगी भी लिखो": the yes is saved now, and the rest goes on to the specialists
+        get_stream_writer()({"type": "transaction", "result": control})
+        before = [control_answer(control)]
+        receipts = [receipt for result in [control, *control.get("followups", [])] for receipt in transaction_receipts(result)]
+        say([], before)
+        control = None
+    if control is not None:
+        routed()
         get_stream_writer()({"type": "transaction", "result": control})
         # Questions from the last reply that weren't about a read-back are asked again once the yes/no is handled.
         carried = [proposal for proposal in (history[-1].get("pending", []) if history else [])
                    if proposal["result"].get("status") != "pending_confirmation" and proposal["result"].get("question")]
         if control.get("status") not in ("saved", "deferred") or control.get("next"):
             carried = []
-        answer = " ".join([read_back(control), *dict.fromkeys(proposal["result"]["question"] for proposal in carried)])
-        say([], [answer])
-        return {"history": history, "routes": [], "index": 0, "answers": [answer],
-                "receipts": transaction_receipts(control), "pending": carried, "controlled": True,
+        reply = " ".join([control_answer(control), *dict.fromkeys(proposal["result"]["question"] for proposal in carried)])
+        say([], [reply])
+        return {"history": history, "routes": [], "index": 0, "answers": [reply],
+                "receipts": [receipt for result in [control, *control.get("followups", [])] for receipt in transaction_receipts(result)],
+                "pending": carried, "controlled": True,
                 # the answer to a carried question still needs the request it came from (e.g. the customer's name)
                 "source_text": f"{history[-1]['source_text']}\n{state['text']}" if carried else state["text"]}
-    start = time.perf_counter()
-    selection = await router.route(state["text"], history, state.get("addressed", True))
-    # A bare yes or no right after kiro's reply answers it; Prism scored the same "हाँ जी" 0.28 once and 0.96 the next time.
-    action = transactions.control_text(state["text"])
-    followup = selection.get("followup", False) or (bool(history) and (transactions.is_yes(action) or transactions.only(action, transactions.NEGATE)))
-    selection = {**selection, "followup": followup}
-    if followup and history:
-        pending_routes = list(dict.fromkeys(proposal["specialist"] for proposal in history[-1].get("pending", [])))
+    followup = selection["followup"] and bool(history)
+    if followup:
+        pending = history[-1].get("pending", [])
+        # an item missing from a sale is added by inventory before sales writes the bill again
+        new_item = ["inventory"] if any(proposal["result"].get("reason") == "unknown_item" for proposal in pending) else []
+        pending_routes = list(dict.fromkeys(new_item + [proposal["specialist"] for proposal in pending]))
         if pending_routes:
             selection = {**selection, "prism_specialists": selection["specialists"],
                          "specialists": pending_routes, "resumed": True}
-    if not followup:
-        asked_about.pop(conversation, None)
-    get_stream_writer()({"type": "route", "model": settings["router_model"], **selection, "addressed": state.get("addressed", True),
-                         "elapsed_ms": round((time.perf_counter() - start) * 1000)})
-    # Talking to a customer, or chatting about something else, without saying "Kiro": no reply, and not kept as dialogue
-    if (selection.get("not_for_kiro") or selection["off_topic"] and not state.get("addressed", True)) and not followup:
-        return {"history": history, "routes": [], "index": 0, "answers": [], "receipts": [], "pending": [],
-                "controlled": True, "silent": True, "source_text": state["text"]}
-    if selection["off_topic"] and not followup:
+    routed(followup=followup)
+    if selection["off_topic"] and not followup and not before:
         say([], [OUT_OF_SCOPE])
         return {"history": history, "routes": [], "index": 0, "answers": [OUT_OF_SCOPE], "receipts": [], "pending": [],
                 "controlled": True, "source_text": state["text"]}
-    source = f"{history[-1]['source_text']}\n{state['text']}" if followup and history else state["text"]
-    return {"history": history, "routes": selection["specialists"], "index": 0, "messages": [],
-            "answers": [], "receipts": [], "rounds": 0, "results": {}, "completed": False,
+    source = f"{history[-1]['source_text']}\n{state['text']}" if followup else state["text"]
+    return {"history": history, "routes": selection["specialists"], "index": 0, "messages": [], "confirmed": before,
+            "answers": before, "receipts": receipts, "rounds": 0, "results": {}, "completed": False,
             "pending": [], "source_text": source, "followup": followup, "controlled": False, "done": [], "held": [], "asks": []}
 
 
-def prior_messages(history, specialist_name):
+def prior_messages(history, specialist_name, followup=False):
     messages = []
-    for turn in history:
+    for index, turn in enumerate(history):
         if specialist_name == "memory" and "memory" not in turn["specialists"]:
             continue
         messages += [HumanMessage(turn["user"]), AIMessage(turn["assistant"])]
         if turn["receipts"] and specialist_name != "memory":
             messages.append(SystemMessage("Earlier saved receipts for corrections only; look up current balances again: "
                                           + json.dumps(turn["receipts"], ensure_ascii=False)))
-        pending = [proposal for proposal in turn.get("pending", [])
-                   if specialist_name != "memory" or proposal["specialist"] == "memory"]
+        # Only when the owner answers kiro's last question: in a new request, models redid them as new entries.
+        answering = followup and index == len(history) - 1
+        pending = [proposal for proposal in turn.get("pending", []) if answering
+                   and (specialist_name != "memory" or proposal["specialist"] == "memory")]
         if pending:
             messages.append(SystemMessage("Earlier uncommitted proposals; keep their names and values unless the owner corrects them. "
                 "They require the owner's answer, not just another turn: " + json.dumps(pending, ensure_ascii=False)))
@@ -202,7 +250,7 @@ async def specialist(state: State):
     name = state["routes"][state["index"]]
     messages = state["messages"]
     if not messages:
-        messages = [SystemMessage(specialists.prompt(name, state["text"])), *prior_messages(state["history"], name)]
+        messages = [SystemMessage(specialists.prompt(name, state["text"])), *prior_messages(state["history"], name, state.get("followup", False))]
         if state["index"]:
             if name == "memory":
                 messages.append(SystemMessage("Completed specialists: " + ", ".join(state["routes"][:state["index"]])
@@ -211,6 +259,10 @@ async def specialist(state: State):
                 messages.append(SystemMessage("Other specialists already handled their parts of this same request. "
                     "Do not repeat, ask about or act on their tasks. Their responses: "
                     + json.dumps(state["answers"], ensure_ascii=False)))
+        if state.get("confirmed"):
+            question = state["history"][-1]["assistant"] if state["history"] else ""
+            messages.append(SystemMessage(f"The owner's message starts with a yes to kiro's question “{question}”, and "
+                "the shop code has already saved that. Make only the new writes in the rest of the message."))
         messages.append(HumanMessage(state["text"]))
         get_stream_writer()({"type": "specialist", "name": name,
                              "tools": [tool.name for tool in specialists.GROUPS[name]]})
@@ -238,7 +290,11 @@ async def specialist(state: State):
     native = False  # only report answers and general replies are written by the model in the reply language
     if not response.tool_calls:
         if name in ("sales", "inventory"):
-            text = entry_reply(state.get("done", []), state.get("held", []), state.get("asks", [])) or QUESTIONS["other"]
+            text = entry_reply(state.get("done", []), state.get("held", []), state.get("asks", []))
+            # a question such as an item's price can reach them; the answer after a lookup is fine to speak
+            if not text and looked_up(messages) and response.content.strip() and not CLAIMS.search(response.content):
+                text = response.content.strip()
+            text = text or QUESTIONS["other"]
         elif name == "general":
             text = general_reply(response.content, state["text"])
             native = text != QUESTIONS["other"]
@@ -263,7 +319,7 @@ async def tools(state: State, config):
     pending = state["pending"].copy()
     batch = []
     tool_config = {**config, "configurable": {**config["configurable"], "owner_text": state["text"],
-                                             "allow_confirmation": state["followup"], "source_text": state["source_text"]}}
+                                             "source_text": state["source_text"]}}
     calls = messages[-1].tool_calls
     multiple_bills = {"record_delivery"} if len({json.dumps(call["args"], sort_keys=True)
                                                  for call in calls if call["name"] == "record_delivery"}) > 1 else set()
@@ -288,6 +344,10 @@ async def tools(state: State, config):
         unknown_correction = call["name"] in ("correct_entry", "correct_payment_mode") and args.get("entry_id") not in recent_ids
         if call["name"] not in allowed or wrong_correction:
             result = {"status": "not_saved", "reason": "Tool not available to this specialist"}
+        elif state.get("confirmed") and already_saved(call, receipts):
+            result = {"status": "invalid_tool_call", "reason": "already_saved",
+                      "next": "The owner's yes at the start of this message already saved this entry. Make only the "
+                              "message's new writes; if there are none, you are done."}
         elif call["name"] in multiple_bills:
             result = {"status": "invalid_tool_call", "reason": "multiple_partial_bills",
                       "next": "Put all items with the same buyer and the same payment in one call."}
@@ -332,11 +392,11 @@ async def tools(state: State, config):
     # A stuck entry waits for the owner while the clear ones are still saved: its question is held and spoken
     # after the saved entries, once the specialist has made every write of the request.
     done = [*state.get("done", []), *(result for call, result in batch
-                                      if result.get("status") == "saved"
-                                      and (call["name"] in READ_BACK_TOOLS or result.get("type") in ADDED))]
+                                      if result.get("status") == "saved" and call["name"] in READ_BACK_TOOLS)]
     held = [*state.get("held", []), *(result["question"] if result.get("status") == "clarification" else blocked(result, about(call))
                                       for call, result in batch if result.get("status") in WAITING and result.get("status") != "pending_confirmation")]
-    asks = [*state.get("asks", []), *(result["question"] for _, result in batch if result.get("status") == "pending_confirmation")]
+    asks = [*state.get("asks", []), *({"draft_id": result["draft_id"], "question": result["question"]}
+                                       for _, result in batch if result.get("status") == "pending_confirmation")]
     more = bool(batch) and batch[-1][0]["args"].get("more_to_save", False)
     rounds = state["rounds"] + 1
     answers = state["answers"]
@@ -355,7 +415,7 @@ async def tools(state: State, config):
             else:
                 replies.append(f"कुल बकाया {result['total']} रुपये है। " + " ".join(f"{entry['customer']} के {entry['owes']} रुपये।" for entry in result['pending'][:3]))
         answers = [*answers, " ".join(replies)]
-    elif all(result.get("status") in OUTCOMES and result.get("type") not in ADDED for _, result in batch) and not more:
+    elif all(result.get("status") in OUTCOMES for _, result in batch) and not more:
         answers = [*answers, entry_reply(done, held, asks)]
     elif rounds >= settings["agent_max_tool_rounds"]:
         unclear = " और ".join(dict.fromkeys(filter(None, (about(call) for call, result in batch if result.get("status") not in OUTCOMES))))
@@ -375,6 +435,7 @@ def advance(state: State):
 def finish(state: State, config):
     # Without "Kiro" or the talk key, a sentence every specialist passed on wasn't for kiro: no "please say it clearly"
     if state.get("silent") or not state["answers"] and not state.get("addressed", True):
+        context.overhear(config["configurable"]["thread_id"], state["text"])  # the router still sees it next turn
         get_stream_writer()({"type": "answer", "text": ""})
         return
     if not state["answers"]:

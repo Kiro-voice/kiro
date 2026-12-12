@@ -3,6 +3,7 @@
 New customer/item creation retains its separate explicit-name confirmation.
 """
 import json
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,11 +14,7 @@ from langchain_core.tools import tool
 from store import records, transactions
 from store.customers import customer_matches, customer_error
 from agent.payment_validation import validate_payments
-from store.names import SAME_ABOVE, mentioned, similarity
-
-# Names kiro has to ask about, per conversation: {conversation: {("customer" | "item", name): turn}}
-asked_about: dict[str, dict[tuple[str, str], str]] = {}
-
+from store.names import mentioned
 
 def as_json(result: dict) -> str:
     return json.dumps(result, ensure_ascii=False)
@@ -26,38 +23,6 @@ def as_json(result: dict) -> str:
 def ids(config: RunnableConfig) -> tuple[str, str]:
     settings = config.get("configurable", {})
     return settings.get("thread_id", ""), settings.get("turn", "")
-
-
-def explicit_yes(config: RunnableConfig) -> bool:
-    if not config.get("configurable", {}).get("allow_confirmation", False):
-        return False
-    return transactions.is_yes(transactions.control_text(config.get("configurable", {}).get("owner_text", "")))
-
-
-def note_unknown(result: dict, config: RunnableConfig) -> dict:
-    """Remembers names a save couldn't find, so a later add_customer / add_item for them is allowed."""
-    if result.get("reason") in ("unknown_customer", "unknown_item"):
-        conversation, turn = ids(config)
-        kind = "customer" if result["reason"] == "unknown_customer" else "item"
-        asked_about.setdefault(conversation, {})[(kind, result["name"])] = turn
-    return result
-
-
-def confirmed(kind: str, name: str, config: RunnableConfig) -> bool:
-    """A prior question plus an explicit affirmative owner reply, not just any later message."""
-    conversation, turn = ids(config)
-    asked = asked_about.setdefault(conversation, {})
-    for (asked_kind, asked_name), asked_turn in asked.items():
-        if asked_kind == kind and asked_turn != turn and similarity(name, asked_name) >= SAME_ABOVE and explicit_yes(config):
-            return True
-    asked[(kind, name)] = turn  # now it has been asked about; a yes in his next turn makes it count
-    return False
-
-
-def needs_yes(kind: str, name: str, question: str) -> str:
-    return as_json({"status": "not_saved", "reason": "needs_confirmation", "name": name, "question": question,
-                    "next": f"Ask the shopkeeper to confirm {name} is a new {kind}. Only after he says yes "
-                            f"(in his next message) call add_{kind} again."})
 
 
 class BillItem(BaseModel):
@@ -75,7 +40,7 @@ class DeliveryItem(BaseModel):
 
 def propose(kind: str, arguments: dict, config: RunnableConfig) -> str:
     conversation, turn = ids(config)
-    return as_json(note_unknown(transactions.propose(kind, arguments, conversation, turn), config))
+    return as_json(transactions.propose(kind, arguments, conversation, turn))
 
 
 class BillPayment(BaseModel):
@@ -83,7 +48,8 @@ class BillPayment(BaseModel):
     method: Literal["cash", "upi", "udhaar"]
     amount: float | None = Field(default=None, gt=0, allow_inf_nan=False,
                                  description="Rupees the owner said; null means the rest of the bill")
-    quote: str = Field(description="The owner's exact short words for this payment, e.g. '200 UPI' or 'उधार पे'")
+    quote: str = Field(description="The owner's exact short words for this payment, copied from their sentence, "
+                                   "not from these examples: '200 UPI' when they said 200 UPI, 'उधार' when they said उधार")
 
 
 @tool
@@ -131,7 +97,30 @@ def record_bill(items: list[BillItem], payments: list[BillPayment], customer: st
 def record_delivery(items: list[DeliveryItem], config: RunnableConfig, more_to_save: bool = False) -> str:
     """Record stock that a supplier delivered: one call with every item of the delivery.
     Not for items the owner sold (that is the sales specialist's record_bill) and not for expenses."""
-    return propose("delivery", {"items": [item.model_dump() for item in items]}, config)
+    result = json.loads(propose("delivery", {"items": [item.model_dump() for item in items]}, config))
+    if result.get("reason") == "unknown_item" and not result["similar"]:  # nothing it could be mistaken for
+        return as_json({"status": "invalid_tool_call", "reason": "new_item",
+                        "next": f"{result['name']} is not in Known items. Add it with add_item, putting this delivery's "
+                                "quantity in add_item's quantity, instead of record_delivery."})
+    return as_json(result)
+
+
+def counted_item(source: str, amount: float):
+    """The item an amount counts, when every time the owner said that number an item name follows it
+    ("यश के नाम पे 2 Bisleri उधार" → Bisleri): then it's a quantity, not rupees."""
+    words = source.split()
+    found = []
+    for index, word in enumerate(words):
+        number = re.fullmatch(r"\d+(?:\.\d+)?", word.strip("₹,.।"))
+        if not number or float(number.group()) != float(amount):
+            continue
+        after = " ".join(words[index + 1:index + 4])
+        item = next((item.name for item in records.shop_names()[0]
+                     if mentioned(after, item.name) or mentioned(after, item.name_en)), None)
+        if item is None:
+            return None  # said once as money: the amount stands
+        found.append(item)
+    return found[0] if found else None
 
 
 @tool
@@ -139,6 +128,13 @@ def add_udhaar(customer: str, amount: float, more_to_save: bool, config: Runnabl
     """New udhaar given to a named customer as money, with no items ("Sharma ji ko 500 udhaar diye").
     Items given on udhaar use record_bill. Money coming back uses udhaar_paid.
     more_to_save: true if the request has another write after this one, else false."""
+    source = config.get("configurable", {}).get("source_text", config.get("configurable", {}).get("owner_text", ""))
+    item = counted_item(source, amount)
+    if item:  # "2 Bisleri उधार" once went in as ₹2 of udhaar
+        return as_json({"status": "invalid_tool_call", "reason": "amount_is_a_quantity",
+                        "next": f"{amount:g} is how many {item} the owner said, not rupees. Items given on udhaar go in "
+                                f"record_bill: items=[{{item: {item}, quantity: {amount:g}}}], customer={customer}, "
+                                "payments=[{method: udhaar, amount: null, quote: the owner's words}]."})
     return propose("credit", {"customer": customer, "amount": amount}, config)
 
 
@@ -152,9 +148,9 @@ def udhaar_paid(customer: str, amount: float, more_to_save: bool, config: Runnab
 
 @tool
 def add_customer(name: str, config: RunnableConfig) -> str:
-    """Add a customer the owner names who is not in the customer list, for udhaar or a repayment.
-    The first call asks the owner to confirm; call it again with the same name after the owner says yes.
-    Keep the name exactly as the owner said it. Never for anonymous sales."""
+    """Open an account for a new customer when the owner asks for only that ("<customer> का नया खाता बनाओ").
+    Udhaar for a new customer goes straight to record_bill or add_udhaar: that entry adds them.
+    Keep the name exactly as the owner said it. The shop code asks the owner to confirm and saves on their yes."""
     if name.strip().casefold() in ("", "null", "none", "unknown"):
         return as_json({"status": "invalid_tool_call", "reason": "Anonymous sales do not need add_customer. Call record_bill with customer=null."})
     if not mentioned(config.get("configurable", {}).get("source_text", config.get("configurable", {}).get("owner_text", "")), name):
@@ -168,17 +164,16 @@ def add_customer(name: str, config: RunnableConfig) -> str:
         if matches:
             return as_json({"status": "invalid_tool_call", "reason": "customer_already_exists",
                             "next": f"Customer {matches[0].name} already exists. Use record_bill with this customer, payments and ALL items; do not add_customer again."})
-    if not confirmed("customer", name, config):
-        return needs_yes("customer", name, f"{name} नए ग्राहक हैं। उन्हें जोड़ दूँ?")
-    return as_json(records.add_customer(name))
+    return propose("customer", {"name": name}, config)
 
 
 @tool
-def add_item(name: str, name_en: str, unit: str, price: float, config: RunnableConfig) -> str:
-    """Add an item that is not in Known items. The first call asks the owner to confirm; call it again after yes.
-    name in Devanagari for the name the owner gave (if they correct it, use the corrected name everywhere),
-    name_en the same name in English, unit like पैकेट/किलो/लीटर/पीस/बोतल,
-    price: selling price per unit in rupees as the owner said it (ask if not said; never 0)."""
+def add_item(name: str, name_en: str, unit: str, price: float, config: RunnableConfig, quantity: float = 0) -> str:
+    """Add an item that is not in Known items, with the stock that came in now. One call; the shop code asks the
+    owner to confirm and saves it on their yes.
+    name: in Devanagari, as the owner said it (if they correct it, the corrected name); name_en: the same in English;
+    unit: पैकेट, किलो, लीटर, पीस or बोतल; price: selling price per unit in rupees as the owner said it;
+    quantity: how many came in now, or 0 when the owner is only adding it to the list."""
     with records.Session() as session:
         existing = records.find_item(session, name) or records.find_item(session, name_en)
         if existing is not None:
@@ -188,11 +183,7 @@ def add_item(name: str, name_en: str, unit: str, price: float, config: RunnableC
         transactions.paise(price, positive=True)
     except ValueError:
         return as_json(transactions.rejected("missing_price", f"{name} किस दाम पर बेचना है, और पीस, पैकेट या किलो के हिसाब से?"))
-    if not all(value.strip() for value in (name, name_en, unit)):
-        return as_json(transactions.rejected("invalid_item", f"{name} का पूरा नाम और इकाई बताइए।"))
-    if not confirmed("item", name, config):
-        return needs_yes("item", name, f"{name} नया सामान है, {price:g} रुपये प्रति {unit}। इसे जोड़ दूँ?")
-    return as_json(records.add_item(name, name_en, unit, price))
+    return propose("item", {"name": name, "name_en": name_en, "unit": unit, "price": price, "quantity": quantity}, config)
 
 
 @tool
