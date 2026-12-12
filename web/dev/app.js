@@ -59,6 +59,9 @@ const TURNS = { yes: "Yes to the read-back: code saves", yes_and_more: "Yes plus
   unclear: "Unclear reply to the read-back: read out again",
   change: "A correction to the read-back:", answer: "An answer to kiro's question:" };
 
+// Deliveries and the owner's stock counts, newest first
+const stockLog = (data) => [...data.deliveries, ...(data.stock_counts || [])].sort((a, b) => (a.at < b.at ? 1 : -1));
+
 // Each server event moves the steps along.
 function step(p, event) {
   const set = (key, change) => ({ ...p, [key]: { ...p[key], ...change } });
@@ -858,18 +861,19 @@ function Dashboard({ dbVersion }) {
         </section>
 
         <section class="panel">
-          <div class="panel-head"><${Truck} size=${16} /> Stock deliveries <span class="grow"></span><span class="kpi-sub">latest first</span></div>
+          <div class="panel-head"><${Truck} size=${16} /> Stock deliveries and counts <span class="grow"></span><span class="kpi-sub">latest first</span></div>
           <div class="table-wrap short">
-            ${data.deliveries.length === 0 ? html`<p class="empty">No deliveries recorded yet.</p>` : html`
+            ${stockLog(data).length === 0 ? html`<p class="empty">No deliveries recorded yet.</p>` : html`
               <table>
-                <thead><tr><th>When</th><th>Item</th><th class="num">Came in</th></tr></thead>
+                <thead><tr><th>When</th><th>Item</th><th class="num">Change</th></tr></thead>
                 <tbody>
                   <${AnimatePresence} initial=${false}>
-                    ${data.deliveries.map((d) => html`
+                    ${stockLog(data).map((d) => html`
                       <${motion.tr} key=${d.id} ...${row}>
                         <td class="mono">${d.time}</td>
                         <td>${d.item}<span class="en">${d.item_en}</span></td>
-                        <td class="num">${d.quantity} ${d.unit}</td>
+                        <td class="num">${d.counted === undefined ? `+${d.quantity} ${d.unit}`
+                          : `counted ${d.counted} ${d.unit} (books said ${d.recorded})`}</td>
                       <//>`)}
                   <//>
                 </tbody>

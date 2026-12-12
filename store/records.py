@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 
 from store.database import Session
-from store.models import Customer, Expense, Item, LedgerDraft, Sale, StockEntry, UdhaarEntry
+from store.models import Customer, Expense, Item, LedgerDraft, Sale, StockCount, StockEntry, UdhaarEntry
 from store.names import best_match, close_names
 from store.customers import resolve_customer
 from voice.config import settings
@@ -420,13 +420,29 @@ def today_start_utc() -> datetime:
     return midnight.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
 
 
+MONTHS = ("जनवरी", "फ़रवरी", "मार्च", "अप्रैल", "मई", "जून", "जुलाई", "अगस्त", "सितंबर", "अक्टूबर", "नवंबर", "दिसंबर")
+
+
+def spoken_time(created_at: datetime, with_date: bool = False) -> str:
+    """A saved time the way people say it, for the model to repeat: "दोपहर 2 बजकर 10 मिनट", not "14:10", which the
+    voice read out as fourteen ten. With the date: "आज", "कल" or "10 दिसंबर" first."""
+    local = created_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(SHOP_TIME)
+    part = "रात" if local.hour < 4 or local.hour >= 20 else "सुबह" if local.hour < 12 else "दोपहर" if local.hour < 16 else "शाम"
+    hour = local.hour % 12 or 12
+    text = f"{part} {hour} बजे" if local.minute == 0 else f"{part} {hour} बजकर {local.minute} मिनट"
+    if not with_date:
+        return text
+    days = (datetime.now(SHOP_TIME).date() - local.date()).days
+    day = "आज" if days == 0 else "कल" if days == 1 else f"{local.day} {MONTHS[local.month - 1]}"
+    return f"{day} {text}"
+
+
 def today_sales() -> dict:
     """Every sale today, one by one: time, item, quantity, total, how it was paid, udhaar, and who bought it."""
     with Session() as session:
         sales = session.scalars(select(Sale).where(Sale.created_at >= today_start_utc()).order_by(Sale.id)).all()
-        utc = ZoneInfo("UTC")
         return {"status": "ok", "sales": [
-            {"entry_id": f"sale-{s.id}", "time": s.created_at.replace(tzinfo=utc).astimezone(SHOP_TIME).strftime("%H:%M"),
+            {"entry_id": f"sale-{s.id}", "time": spoken_time(s.created_at),
              "item": s.item.name, "quantity": num(s.quantity), "unit": s.item.unit, "total": num(s.total),
              "payment_mode": s.payment_mode, "udhaar_amount": num(s.udhaar_amount), "customer": s.customer_name}
             for s in sales]}
@@ -487,13 +503,14 @@ def draft_row(draft: LedgerDraft) -> dict:
 
 def dashboard() -> dict:
     """Everything the dashboard shows: today's totals, stock, today's sales, who owes udhaar, recent udhaar entries,
-    expenses, deliveries, proposals waiting for the owner's yes, and the journal of saved transactions."""
+    expenses, deliveries and stock counts, proposals waiting for the owner's yes, and the journal of saved transactions."""
     with Session() as session:
         since = today_start_utc()
         expenses = session.scalars(select(Expense).order_by(Expense.id.desc()).limit(30)).all()
         expenses_today = session.scalar(select(func.coalesce(func.sum(Expense.amount_paise), 0))
                                         .where(Expense.created_at >= since))
         deliveries = session.scalars(select(StockEntry).order_by(StockEntry.id.desc()).limit(30)).all()
+        counts = session.scalars(select(StockCount).order_by(StockCount.id.desc()).limit(30)).all()
         waiting = session.scalars(select(LedgerDraft).where(LedgerDraft.status.in_(("pending", "parked")))
                                   .order_by(LedgerDraft.created_at.desc())).all()
         journal = session.scalars(select(LedgerDraft).where(LedgerDraft.status.not_in(("pending", "parked")))
@@ -529,7 +546,12 @@ def dashboard() -> dict:
                           "description": e.description, "amount": num(e.amount_paise / 100),
                           "payment_mode": e.payment_mode} for e in expenses],
             "deliveries": [{"id": f"stock-{d.id}", "time": shop_time(d.created_at, with_date=True), "item": d.item.name,
-                            "item_en": d.item.name_en, "quantity": num(d.quantity), "unit": d.item.unit} for d in deliveries],
+                            "item_en": d.item.name_en, "quantity": num(d.quantity), "unit": d.item.unit,
+                            "at": d.created_at.isoformat()} for d in deliveries],
+            # the owner's counts when a sale was bigger than the stock on record
+            "stock_counts": [{"id": f"count-{c.id}", "time": shop_time(c.created_at, with_date=True), "item": c.item.name,
+                              "item_en": c.item.name_en, "recorded": num(c.recorded), "counted": num(c.counted),
+                              "unit": c.item.unit, "at": c.created_at.isoformat()} for c in counts],
             "waiting": [draft_row(d) for d in waiting],
             "journal": [draft_row(d) for d in journal],
         }

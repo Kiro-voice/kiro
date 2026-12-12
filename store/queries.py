@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 
 from store.database import Session
 from store.models import Expense, Sale, UdhaarEntry
-from store.records import SHOP_TIME, num
+from store.records import SHOP_TIME, num, spoken_time
 from store.customers import resolve_customer
 
 
@@ -40,7 +40,7 @@ def customer_statement(customer: str) -> dict:
                                   .order_by(UdhaarEntry.created_at.desc(), UdhaarEntry.id.desc()).limit(20)).all()
         return {"status": "ok", "customer": found.name, "balance": num(found.udhaar_balance),
                 "entries": [{"entry_id": f"udhaar-{entry.id}", "kind": entry.kind, "amount": num(entry.amount),
-                             "at": entry.created_at.replace(tzinfo=timezone.utc).astimezone(SHOP_TIME).isoformat()}
+                             "at": spoken_time(entry.created_at, with_date=True)}
                             for entry in entries], "note": "Latest 20 udhaar entries; balance includes all entries."}
 
 

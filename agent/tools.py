@@ -30,6 +30,8 @@ class BillItem(BaseModel):
     item: str
     quantity: float = Field(gt=0, allow_inf_nan=False)
     price_each: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    stock_before: float | None = Field(default=None, ge=0, allow_inf_nan=False,
+        description="Only when kiro asked how many were in stock before this sale: the number the owner answered")
 
 
 class DeliveryItem(BaseModel):

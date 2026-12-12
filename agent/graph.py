@@ -201,6 +201,10 @@ async def triage(state: State, config):
         if control.get("status") not in ("saved", "deferred") or control.get("next"):
             carried = []
         reply = " ".join([control_answer(control), *dict.fromkeys(proposal["result"]["question"] for proposal in carried)])
+        # a bill proposed again after its new item was added may still ask something (how many were in stock):
+        # its answer goes to sales with this bill (its question is already in control_answer)
+        carried += [{"specialist": "sales", "tool": "record_bill", "arguments": result["bill"], "result": result}
+                    for result in control.get("followups", []) if result.get("status") == "not_saved"]
         say([], [reply])
         return {"history": history, "routes": [], "index": 0, "answers": [reply],
                 "receipts": [receipt for result in [control, *control.get("followups", [])] for receipt in transaction_receipts(result)],

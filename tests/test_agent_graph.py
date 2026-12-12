@@ -401,12 +401,19 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-1]['text'], 'पनीर नया सामान है, 90 रुपये प्रति पैकेट। इसे जोड़ दूँ?')  # asked once
         self.module.transactions.mark_delivered('test', 'two')
         events = await self.run_agent([], {}, text='<yes>', turn='three', answer='yes')
-        # the new item has no stock yet, so the sale is read out for a yes instead of saved straight away
+        # the new item has no stock yet, so kiro asks how many there were before the sale
         self.assertIn('पनीर जोड़ दिया', events[-1]['text'])
-        self.assertIn('1 पैकेट पनीर 90 रुपये, कुल 90 रुपये नकद', events[-1]['text'])
-        self.module.transactions.mark_delivered('test', 'three')
-        await self.run_agent([], {}, text='<yes>', turn='four', answer='yes')
+        self.assertIn('बिक्री से पहले स्टॉक में कितने पैकेट पनीर थे?', events[-1]['text'])
+        self.assertEqual(self.sale_count(), self.initial_sales)
+        counted = self.model(call('record_bill', {'items': [{'item': 'पनीर', 'quantity': 1, 'stock_before': 4}],
+                                                  'payments': [], 'customer': None}))
+        events = await self.run_agent(['general'], {'sales': counted}, text='4 थे', turn='four', followup=True)
+        self.assertIn('स्टॉक में पनीर 4 पैकेट थे', events[-1]['text'])  # the bill went back to sales with this answer
+        self.module.transactions.mark_delivered('test', 'four')
+        events = await self.run_agent([], {}, text='<yes>', turn='five', answer='yes')
+        self.assertEqual(events[-1]['text'], 'ठीक है, पनीर का स्टॉक 4 पैकेट लिख दिया। बिक्री सेव कर दी।')
         self.assertEqual(self.sale_count(), self.initial_sales + 1)
+        self.assertEqual(self.records.check_stock('Paneer')['stock'], 3)
 
     async def test_an_udhaar_entry_for_a_new_customer_asks_once_even_with_add_customer(self):
         both = AIMessage('', tool_calls=[

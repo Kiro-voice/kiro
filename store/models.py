@@ -51,6 +51,19 @@ class StockEntry(Base):
     item: Mapped[Item] = relationship()
 
 
+class StockCount(Base):
+    """The owner's count of an item when a sale was bigger than the stock on record: stock is set to the count,
+    instead of going below zero."""
+    __tablename__ = "stock_counts"
+    __table_args__ = {"sqlite_autoincrement": True}
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("items.id"))
+    recorded: Mapped[float]  # what the books said
+    counted: Mapped[float]   # what the owner said was there
+    created_at: Mapped[datetime] = mapped_column(default=now)
+    item: Mapped[Item] = relationship()
+
+
 class Sale(Base):
     __tablename__ = "sales"
     __table_args__ = {"sqlite_autoincrement": True}  # a removed entry's id is never given to a new one

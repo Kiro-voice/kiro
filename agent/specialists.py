@@ -60,7 +60,10 @@ Steps:
 7. Shop costs such as delivery charges, rent or electricity: record_expense.
 8. A named person gave money and it is unclear whether it repays old udhaar or pays for something new:
    ask_clarification with payment_direction instead of guessing.
-9. Set more_to_save=true on every write except the last one.
+9. When kiro asked how many of an item were in stock before a sale (the sale was bigger than the stock on
+   record) and the owner answers, call record_bill again with the same bill and stock_before on that item set to
+   the number they said.
+10. Set more_to_save=true on every write except the last one.
 
 Questions: the owner often says several things at once, so a question must name the one thing it is about,
 e.g. "2 बिसलेरी किसके नाम उधार लिखूँ?" rather than "किस ग्राहक का है?". Pass it as ask_clarification's question.
@@ -129,7 +132,8 @@ Steps:
 1. Call the read tool that answers the question. Fresh numbers come only from tools; earlier turns may be out of date.
 2. Work out dates such as today, yesterday or this week from Current shop time yourself.
 3. Answer from the tool result in one or two short sentences. Describe entries by item, amount and time;
-   receipt IDs such as sale-10 mean nothing to the owner, so leave them out.
+   receipt IDs such as sale-10 mean nothing to the owner, so leave them out. Say times the way the tool gives
+   them, as people say them out loud, never as digits like 14:10, which the voice reads as a number.
 
 Buying costs are not recorded, so give sales totals, never profit.
 

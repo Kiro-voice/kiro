@@ -17,7 +17,8 @@ def saved(r: dict) -> str:
     kind = r.get("type")
     if kind in ("bill", "sale"):
         credit = next((entry for entry in r.get("entries", [r]) if entry.get("udhaar_amount")), None)
-        return f"{credit['customer']} का उधार सेव कर दिया।" if credit else "बिक्री सेव कर दी।"
+        counts = [saved(entry) for entry in r.get("entries", []) if entry.get("type") == "stock_count"]
+        return " ".join([*counts, f"{credit['customer']} का उधार सेव कर दिया।" if credit else "बिक्री सेव कर दी।"])
     if kind in ("delivery", "stock_in"):
         return "स्टॉक सेव कर दिया।"
     if kind == "udhaar_given":
@@ -30,6 +31,8 @@ def saved(r: dict) -> str:
         return "खर्च सेव कर दिया।"
     if kind in ("correction", "payment_correction"):
         return "सुधार कर दिया।"
+    if kind == "stock_count":
+        return f"{r['item']} का स्टॉक {r['counted']:g} {r['unit']} लिख दिया।"
     if kind == "new_customer":
         return f"{r['customer']} को जोड़ दिया।"
     if kind == "new_item":

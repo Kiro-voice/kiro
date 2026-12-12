@@ -10,7 +10,7 @@ from unittest.mock import patch
 from sqlalchemy import create_engine, func, select, text
 from sqlalchemy.orm import sessionmaker
 
-from store.models import Base, Customer, Expense, Item, LedgerDraft, Sale, StockEntry, UdhaarEntry, now
+from store.models import Base, Customer, Expense, Item, LedgerDraft, Sale, StockCount, StockEntry, UdhaarEntry, now
 from store.seed import add_demo_data
 
 
@@ -174,16 +174,33 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.queries.customer_statement('Ramesh')['reason'], 'ambiguous_customer')
         self.assertEqual(self.propose('credit', {'customer': 'Ramesh Kumar', 'amount': 100})['status'], 'saved')
 
-    def test_quantities_above_10_and_stock_shortfall_require_confirmation(self):
+    def test_quantities_above_10_need_confirmation(self):
         self.assertEqual(self.propose(args={'items': [{'item': 'Maggi', 'quantity': 10}]})['status'], 'saved')
         self.assertEqual(self.propose(args={'items': [{'item': 'Maggi', 'quantity': 11}]})['status'], 'pending_confirmation')
+
+    def test_a_sale_bigger_than_the_stock_asks_the_count_and_never_goes_below_zero(self):
         with self.session() as session:
             self.tx.records.find_item(session, 'Amul Butter').stock = 1
             session.commit()
-        result = self.propose(args={'items': [{'item': 'Amul Butter', 'quantity': 2}]})
-        self.assertIn('अमूल बटर 1 ही है', result['question'])
-        self.assertEqual(self.confirm()['status'], 'saved')
-        self.assertEqual(self.stock('Amul Butter'), -1)
+        sales = self.count(Sale)
+        asked = self.propose(args={'items': [{'item': 'Amul Butter', 'quantity': 2}]})
+        self.assertEqual(asked['reason'], 'stock_short')
+        self.assertEqual(asked['question'], 'अमूल बटर की बिक्री 2 पैकेट की है, पर स्टॉक में 1 पैकेट ही लिखे हैं। '
+                                            'बिक्री से पहले स्टॉक में कितने पैकेट अमूल बटर थे?')
+        self.assertEqual(self.count(LedgerDraft), 0)  # nothing waits to be saved with a wrong stock
+        too_few = self.propose(args={'items': [{'item': 'Amul Butter', 'quantity': 2, 'stock_before': 1}]})
+        self.assertIn('आपने 1 पैकेट बताए', too_few['question'])
+        read = self.propose(args={'items': [{'item': 'Amul Butter', 'quantity': 2, 'stock_before': 5}]})
+        self.assertEqual(read['status'], 'pending_confirmation')
+        self.assertTrue(read['question'].startswith('स्टॉक में अमूल बटर 5 पैकेट थे, रिकॉर्ड में 1 लिखे थे, उसे 5 कर दूँगी। '
+                                                    '2 पैकेट अमूल बटर 120 रुपये'))
+        saved = self.confirm()
+        self.assertEqual([entry['type'] for entry in saved['entries'][0]['entries']], ['stock_count', 'sale'])
+        self.assertEqual(self.stock('Amul Butter'), 3)
+        self.assertEqual(self.count(Sale), sales + 1)
+        with self.session() as session:
+            count = session.scalar(select(StockCount))
+            self.assertEqual((count.recorded, count.counted), (1, 5))
 
     def test_high_value_and_any_catalogue_price_override_require_confirmation(self):
         for price in (16, 2001, 70):

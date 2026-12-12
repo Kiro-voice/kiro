@@ -16,7 +16,7 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from store import records
-from store.models import Customer, Expense, Item, LedgerDraft, Sale, StockEntry, UdhaarEntry, now
+from store.models import Customer, Expense, Item, LedgerDraft, Sale, StockCount, StockEntry, UdhaarEntry, now
 from store.customers import resolve_customer
 from store.names import best_match
 from voice.config import settings
@@ -89,7 +89,7 @@ def prepare(session, kind, args):
         source_lines = args.get("items", [])
         if not source_lines or len(source_lines) > 100:
             raise ValueError("कम से कम एक और अधिकतम 100 सामान की सूची दीजिए।")
-        lines, seen = [], set()
+        lines, seen, short = [], set(), []
         for line in source_lines:
             item = records.find_item(session, line["item"])
             if item is None:
@@ -102,16 +102,24 @@ def prepare(session, kind, args):
             gross = paise(Decimal(str(qty)) * Decimal(price) / 100, positive=True) if kind == "bill" else 0
             lines.append({"item_id": item.id, "item": item.name, "unit": item.unit,
                           "quantity": qty, "price_paise": price, "gross_paise": gross})
+            # More sold than the books hold: ask how many there really were, never let stock go below zero.
+            counted = line.get("stock_before")
+            if kind == "bill" and counted is not None:
+                counted = quantity(counted) if counted else 0
+                lines[-1] |= {"recorded": item.stock, "counted": counted}
+                risks.append("स्टॉक की गिनती")
+            if kind == "bill" and qty > (item.stock if counted is None else counted):
+                short.append((item, qty, counted))
             snapshot[f"item:{item.id}"] = {"price": item.price, "stock": item.stock, "name": item.name, "unit": item.unit}
             if qty > CONFIRM_QUANTITY:
                 risks.append(f"{item.name}: मात्रा {qty:g} > {CONFIRM_QUANTITY}")
-            if kind == "bill" and qty > item.stock:
-                risks.append(f"स्टॉक में {item.name} {item.stock:g} ही है और बिक्री {qty:g} की")
             if kind == "bill" and price != paise(item.price, positive=True):
                 risks.append(f"{item.name}: कैटलॉग से अलग कीमत ₹{price / 100:g}")
             if price > CONFIRM_TOTAL * 100 or price > 2 * paise(item.price, positive=True):
                 risks.append(f"{item.name}: असामान्य कीमत ₹{price / 100:g}")
-        payload = {"items": lines, "warnings": [risk for risk in risks if "स्टॉक" in risk]}
+        if short:
+            return None, None, None, stock_short(short)
+        payload = {"items": lines}
         if len(lines) > CONFIRM_LINES:
             risks.append(f"लंबी सूची: {len(lines)} सामान")
         if kind == "delivery":
@@ -242,6 +250,18 @@ def prepare(session, kind, args):
     return payload, snapshot, risks, None
 
 
+def stock_short(short):
+    """The question when a sale is bigger than the stock: how many were there before it."""
+    asks = []
+    for item, sold, counted in short:
+        said = f"{item.stock:g} {item.unit} ही लिखे हैं" if counted is None else f"आपने {counted:g} {item.unit} बताए"
+        asks.append(f"{item.name} की बिक्री {sold:g} {item.unit} की है, पर स्टॉक में {said}। "
+                    f"बिक्री से पहले स्टॉक में कितने {item.unit} {item.name} थे?")
+    return rejected("stock_short", " ".join(asks), items=[item.name for item, *_ in short],
+                    next="The shop code asks the owner how many were in stock before this sale. When they answer, call "
+                         "record_bill again with the same bill, setting stock_before on that item to their number.")
+
+
 PAID = {"cash": "नकद", "upi": "यूपीआई से", "udhaar": "उधार"}
 
 
@@ -266,6 +286,9 @@ def describe(kind, payload, *, full=True):
             text = ", ".join(f"{line['quantity']:g} {line['unit']} {line['item']}" for line in lines)
         if kind == "delivery":
             return f"{text} स्टॉक में आए।"
+        counts = "".join(f"स्टॉक में {line['item']} {line['counted']:g} {line['unit']} थे, रिकॉर्ड में {line['recorded']:g} "
+                         f"लिखे थे, उसे {line['counted']:g} कर दूँगी। " for line in lines if "counted" in line)
+        text = counts + text
         paid = [f"{rupees(value)} {PAID[mode]}" for mode, value in payload["payments"].items() if value]
         how = PAID[next(mode for mode, value in payload["payments"].items() if value)] if len(paid) == 1 \
             else "जिसमें " + ", ".join(paid[:-1]) + " और " + paid[-1]
@@ -382,6 +405,14 @@ def apply(session, kind, payload):
                 results.append({"status": "saved", "type": "stock_in", "entry_id": f"stock-{row.id}", "item": item.name,
                                 "quantity": records.num(row.quantity), "unit": item.unit, "stock_now": records.num(item.stock)})
                 continue
+            if "counted" in line:
+                count = StockCount(item=item, recorded=item.stock, counted=line["counted"])
+                item.stock = line["counted"]
+                session.add(count)
+                session.flush()
+                results.append({"status": "saved", "type": "stock_count", "entry_id": f"count-{count.id}", "item": item.name,
+                                "unit": item.unit, "recorded": records.num(count.recorded), "counted": records.num(count.counted)})
+                before = item.stock
             # Allocate discounts and payments in paise; the final line absorbs remainders.
             last = index == len(payload["items"]) - 1
             discount = discount_left if last else payload["discount_paise"] * line["gross_paise"] // (payload["total_paise"] + payload["discount_paise"])
@@ -525,7 +556,7 @@ def bills_after(added, conversation, turn):
             del waiting_bills[conversation][name]
         elif any(same_item([item["item"], item["name_en"]], name) for item in added):
             del waiting_bills[conversation][name]
-            results.append(propose("bill", args, conversation, turn))
+            results.append(propose("bill", args, conversation, turn) | {"bill": args})
     return results
 
 
