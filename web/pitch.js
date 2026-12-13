@@ -1,20 +1,46 @@
 // Home-page pitch: a strip of slides, one page per scroll, swipe or key, moved by a spring.
 // Voice, dashboard and the AI backend stay independent of this presentation.
-const chapters = ['Meet Kiro', 'The problem', 'At the counter', 'The demo', 'How it works', 'Speed', 'Dependencies'];
-const taglines = [
-  {lang:'hi', text:'बोलिए, हिसाब हो जाएगा।'},
-  {lang:'kn', text:'ಮಾತನಾಡಿ, ಲೆಕ್ಕ ಆಗುತ್ತದೆ.'},
-  {lang:'bn', text:'বলুন, হিসাব হয়ে যাবে।'},
-];
+// One slide per judging criterion, in its order: problem & market, edge & adoption, technical depth, risks.
+const chapters = ['The problem', 'The market', 'Meet Kiro', 'Why Kiro wins', 'How it works', 'Speed', 'Risks'];
 let rememberedSlide = 0;
-// The recorded demo on YouTube: paste its link here. Until then the button says the video is coming.
-const DEMO_VIDEO_URL = '';
+// The recorded demo (Google Drive): the button opens it in a new tab.
+const DEMO_VIDEO_URL = 'https://drive.google.com/file/d/1dYwWB3azltmbSrondhRu5E9eA-d89-Z9/view?usp=sharing';
+
+// The deck opens on the problem, before Kiro is introduced.
+function problemSlide() {
+  const icon = (paths) => `<svg viewBox="0 0 24 24" aria-hidden="true">${paths}</svg>`;
+  const juggling = [
+    ['Customers', '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'],
+    ['Stock', '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>'],
+    ['Sales', '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 8h8M8 12h8M8 16h5"/>'],
+    ['Udhaar', '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/><path d="M9 7h7M9 11h5"/>'],
+    ['Cash', '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 12h.01M18 12h.01"/>'],
+  ];
+  const costs = [
+    ['Loss in money', 'Udhaar that’s forgotten never comes back.', '<path d="M22 17 13.5 8.5l-5 5L2 7"/><path d="M16 17h6v-6"/>'],
+    ['Loss in trust', 'A wrong balance means arguing with a loyal customer.', '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="m12 13-1-1 2-2-3-3 2-2"/>'],
+    ['Wrong calculation in cash flow', 'Sales, stock and the cash drawer never match.', '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8"/><path d="M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M8 19h.01M12 19h.01"/><path d="M16 15v4"/>'],
+  ];
+  return `<section class="pitch-slide pitch-pain" aria-labelledby="pitch-pain-title">
+      <div class="pitch-slide-body"><div class="pitch-pain-grid">
+        <div class="pitch-pain-who"><p class="pitch-kicker">The problem</p>
+          <h2 id="pitch-pain-title">The queue won’t wait<br>for bookkeeping.</h2>
+          <span class="pitch-card-label">Who faces this</span>
+          <p class="pitch-pain-text">Kirana shop owners and their helpers, who have to manage catering to customers, managing stock, sale records, udhaar balances, everything themselves.</p>
+          <ul class="pitch-pain-juggle" aria-label="What they handle at once">${juggling.map(([name, paths]) => `<li>${icon(paths)}<span>${name}</span></li>`).join('')}</ul>
+          <p class="pitch-pain-callout">Nothing to support them in this fast and chaotic environment.</p>
+        </div><div class="pitch-pain-costs"><span class="pitch-card-label">This causes</span>
+          ${costs.map(([title, line, paths]) => `<article><div class="pitch-pain-icon">${icon(paths)}</div><div><h3>${title}</h3><p>${line}</p></div></article>`).join('')}
+        </div>
+      </div></div>
+    </section>`;
+}
 
 function slides() {
   return [
     `<section class="pitch-slide pitch-problem" aria-labelledby="pitch-problem-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">The problem</p>
-        <h2 id="pitch-problem-title">Millions of shops.<br>Too much left to memory.</h2>
+      <div class="pitch-slide-body"><p class="pitch-kicker">Problem &amp; market opportunity</p>
+        <h2 id="pitch-problem-title">Millions of shops.<br>Books kept from memory.</h2>
         <div class="pitch-stats">
           <article><strong class="pitch-stat-range">13–14<span>M</span></strong><p>estimated kirana stores across India. A huge neighbourhood economy, built around the counter.</p><a href="https://redseer.com/digests/rethinking-fmcg-market-in-indias-hybrid-retail-economy/" target="_blank" rel="noopener">Redseer · March 2026 estimate</a></article>
           <article><strong class="pitch-stat-range">85–90<span>%</span></strong><p>of mass grocery retail is still driven by traditional trade. Small shops remain central to everyday buying.</p><a href="https://redseer.com/digests/rethinking-fmcg-market-in-indias-hybrid-retail-economy/" target="_blank" rel="noopener">Redseer · March 2026 analysis</a></article>
@@ -23,30 +49,14 @@ function slides() {
         <p class="pitch-footnote">Source dates and populations are shown. The language statistic is about urban internet users, not a survey of kirana owners.</p>
       </div>
     </section>`,
-    `<section class="pitch-slide pitch-counter" aria-labelledby="pitch-counter-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">Who has it, where and how often</p>
-        <h2 id="pitch-counter-title">At the counter.<br>Dozens of times a day.</h2>
-        <div class="pitch-counter-grid"><div class="pitch-context">
-          <div><h3>Who</h3><p>Kirana owners and their helpers.</p></div>
-          <div><h3>Where</h3><p>Small towns. City neighbourhoods. A busy shop counter.</p></div>
-          <div><h3>How often</h3><p>Every sale, every delivery, every customer buying on credit.</p></div>
-          <p class="pitch-counter-line">The queue won’t wait for bookkeeping.</p>
-        </div><div class="pitch-consequences">
-          <article><span class="pitch-card-label">The missed sale</span><h3>“I’ll write it down later.”</h3><p>Another customer arrives. The sale is forgotten. The day’s accounts stop adding up.</p></article>
-          <article><span class="pitch-card-label">The missing record</span><h3>Udhaar becomes an argument.</h3><p>Who paid? How much is left? A memory or a missing notebook entry isn’t enough.</p></article>
-        </div></div>
-      </div>
-    </section>`,
-    `<section class="pitch-slide pitch-demo" aria-labelledby="pitch-demo-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">Meet Kiro · Live demo</p>
-        <h2 id="pitch-demo-title">Just say what happened. Kiro keeps the books.</h2>
-        <div class="pitch-demo-grid"><div class="pitch-demo-copy">
-          <p class="pitch-lead">Sales, stock and customer accounts, handled by voice while you serve the next customer.</p>
-          <div class="pitch-capabilities"><p><b>Sales &amp; stock</b><span>Record sales, deliveries and restock queries.</span></p><p><b>Udhaar &amp; payments</b><span>Track credit, repayments and live balances.</span></p><p><b>Shop memory</b><span>Keep shop facts and unresolved questions.</span></p></div>
+    `<section class="pitch-slide pitch-demo pitch-meet" aria-labelledby="pitch-demo-title">
+      <div class="pitch-slide-body">
+        <div class="pitch-demo-grid"><div class="pitch-demo-copy"><p class="pitch-kicker">Meet Kiro</p>
+          <h2 id="pitch-demo-title">Your shop.<br>Your voice.<br><em>Kiro keeps all the accounts.</em></h2>
+          <div class="pitch-capabilities"><p><b>Owner’s voice</b><span>Recognises the owner’s voice, so no one else can add entries.</span></p><p><b>Easy to use</b><span>Understands when it’s being talked to, and when it isn’t.</span></p><p><b>Answers on the spot</b><span>Fetches everything about stock, sales and udhaar.</span></p><p><b>Sales &amp; stock</b><span>Record sales, deliveries and restock queries.</span></p><p><b>Udhaar &amp; payments</b><span>Track credit, repayments and live balances.</span></p></div>
           <div class="pitch-demo-actions">${DEMO_VIDEO_URL
             ? `<a class="button dark" href="${DEMO_VIDEO_URL}" target="_blank" rel="noopener">▶ Watch the recorded demo</a>`
-            : '<span class="button dark" aria-disabled="true" title="Add the YouTube link in web/pitch.js">▶ Recorded demo · link coming</span>'}<a class="button ghost" href="#voice">Try it live</a></div>
-          <p class="pitch-footnote">The recording walks through the developer console, step by step. Try it live runs on this same backend.</p>
+            : '<span class="button dark" aria-disabled="true" title="Add the video link in web/pitch.js">▶ Recorded demo · link coming</span>'}<a class="button ghost" href="#voice">Try it live</a></div>
         </div><div class="pitch-conversation" aria-label="Illustrative Kiro conversation, not a saved entry">
           <div class="pitch-demo-meta"><span class="pitch-live-mark"></span> A CONVERSATION AT THE COUNTER <small>Illustrative</small></div>
           <div class="pitch-chat you"><span>Shopkeeper</span><p lang="hi">“Kiro, do Maggi cash beche.”</p></div>
@@ -56,35 +66,54 @@ function slides() {
         </div></div>
       </div>
     </section>`,
-    `<section class="pitch-slide pitch-safety" aria-labelledby="pitch-safety-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">How it works · Only the right things reach the books</p>
-        <h2 id="pitch-safety-title">From your words to the books, checked.</h2>
-        <ol class="pitch-gates">
-          <li><span class="pitch-gate-number">1</span><h3>Was it meant for Kiro?</h3><p>The owner’s voice is isolated and checked. Talk to a customer gets silence, not an entry; off-topic questions get a fixed reply with no model.</p><small>VoxLock · CAM++ · wake word · listening window</small></li>
-          <li><span class="pitch-gate-number">2</span><h3>Understand the words</h3><p>Mixed-language speech becomes text. Prism routes it to specialists that hold only their own tools: reports can’t write, memory can’t touch the ledger.</p><small>Saaras v4 · Prism · Sarvam 105B</small></li>
-          <li><span class="pitch-gate-number">3</span><h3>Does it add up?</h3><p>Python checks every write: amounts in paise, payments that cover the bill, amounts quoted from the owner’s words, known customers and items.</p><small>Validation before any write</small></li>
-          <li><span class="pitch-gate-number">4</span><h3>Did the owner agree?</h3><p>Big amounts, large quantities, split payments, discounts and new customers are read back. They save only after a “haan”, within 10 minutes.</p><small>Read-back · confirm · expire</small></li>
-          <li class="pitch-gate-result"><span class="pitch-gate-number">5</span><h3>Speak &amp; show</h3><p>Kiro replies aloud. The dashboard reflects saved sales, stock and customer balances.</p><small>Bulbul v4-flash · SQLite</small></li>
-        </ol>
-        <div class="pitch-safety-strip">
-          <p><b>All or nothing.</b><span>One bill is one SQLite transaction.</span></p>
-          <p><b>Never twice.</b><span>A retried request can’t save again.</span></p>
-          <p><b>Undo.</b><span>The last automatic save, within 2 minutes.</span></p>
-          <p><b>No invented numbers.</b><span>A reply claiming a save it didn’t make, or a translation that changes a number, is replaced.</span></p>
-        </div>
-        <p class="pitch-footnote">The checks catch wrong or missing details; they can’t make speech recognition perfect. That’s why anything risky is read back before it saves.</p>
+    `<section class="pitch-slide pitch-edge" aria-labelledby="pitch-edge-title">
+      <div class="pitch-slide-body"><p class="pitch-kicker">Competitive edge &amp; adoption</p>
+        <h2 id="pitch-edge-title">Built for a busy counter,<br>not a quiet desk.</h2>
+        <div class="pitch-edge-grid"><div>
+          <p class="pitch-card-label">What shops use today</p>
+          <div class="pitch-capabilities">
+            <p><b>Notebook</b><span>No totals, no balances, easy to lose, and filled in later.</span></p>
+            <p><b>Ledger apps</b><span>Khatabook, OkCredit and similar: type the amount, pick the customer, tap save.</span></p>
+            <p><b>Billing software</b><span>Vyapar and similar: made for a desk, a keyboard and a printer.</span></p>
+          </div>
+          <div class="pitch-edge-why"><span class="pitch-card-label">Why voice wins</span>
+            <p>Hands stay on the customer. No screens to learn, no typing: just say it, in Hindi, English or a mix of Indian languages.</p></div>
+        </div><ol class="pitch-usps">
+          <li><h3>Say “Kiro” once</h3><p>It keeps listening for 15 s after each reply, so follow-ups don’t need the name again.</p></li>
+          <li><h3>Waits for you to finish</h3><p>A turn model hears whether a sentence sounds finished. A pause to think isn’t cut off.</p></li>
+          <li><h3>Ignores talk not meant for it</h3><p>Customers, helpers, phone calls, explaining Kiro to a friend: silence, not an entry. 70 of 77 such turns ignored in a replay of our sessions.</p></li>
+          <li><h3>Only the owner’s voice counts</h3><p>The owner’s voice is isolated and checked, so a customer or helper nearby can’t add sales or udhaar.</p></li>
+          <li><h3>Works in a noisy shop</h3><p>TV, traffic, music and chatter are cleaned up on the shop’s own CPU before any speech is read.</p></li>
+          <li class="pitch-usp-moat"><h3>Our moat</h3><p>The hard part is the counter, not the ledger: hearing only the owner in noise, knowing when they’ve finished, staying quiet for side talk, and never writing a wrong number.</p></li>
+        </ol></div>
       </div>
     </section>`,
+    `<section class="pitch-slide pitch-arch" aria-labelledby="pitch-arch-title">
+      <div class="pitch-slide-body"><div class="pitch-arch-inner"><p class="pitch-kicker">Technical depth · Architecture</p>
+        <h2 id="pitch-arch-title">AI understands. <em>Code keeps the books.</em></h2>
+        <div class="pitch-layers">
+          <article><span class="pitch-card-label">1 · On the shop’s device</span><h3>Five small open models, light enough for a mobile</h3>
+            <ul><li>Noise cleanup, owner voice isolation and an owner check</li><li>Speech detection, and a turn model that hears when a sentence is finished</li><li>No GPU needed: built to run on the shopkeeper’s phone</li></ul>
+            <small>GTCRN · VoxLock · CAM++ · Silero · indic-smart-turn</small></article>
+          <article><span class="pitch-card-label">2 · Understanding</span><h3>One routing call, then specialist agents</h3>
+            <ul><li>Mixed Indian-language speech to text</li><li>One call reads each turn in context: which agent, a yes or no, undo, or not for Kiro</li><li>Five agents (sales, stock, reports, memory, chat), each holding only its own tools</li></ul>
+            <small>Saaras v4 · Prism · Sarvam 105B</small></article>
+          <article><span class="pitch-card-label">3 · The books</span><h3>Plain code, the only thing that writes</h3>
+            <ul><li>Every amount checked in whole paise against the owner’s own words</li><li>One transaction per entry: saved completely or not at all, and never twice</li><li>Risky entries wait for the owner’s yes; every request lands in a journal</li></ul>
+            <small>Python validation · SQLite · audit journal</small></article>
+        </div>
+      </div></div>
+    </section>`,
     `<section class="pitch-slide pitch-speed" aria-labelledby="pitch-speed-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">Speed · Measured on real turns</p>
+      <div class="pitch-slide-body"><p class="pitch-kicker">Technical depth · Speed, measured on real turns</p>
         <h2 id="pitch-speed-title">Kiro answers about <em>1.4 s</em> after you stop talking.</h2>
         <div class="pitch-timeline" aria-label="1.4 seconds: 0.9 seconds of waiting to be sure you've finished, then 0.5 seconds of work">
           <div class="pitch-timeline-bar"><div class="pitch-timeline-wait" style="--share:64%"><b>0.9 s · Making sure you’ve finished</b><span>A deliberate pause, so Kiro doesn’t cut you off mid-sentence.</span></div><div class="pitch-timeline-answer" style="--share:36%"><b>0.5 s · The work</b><span>Understand, decide, start speaking.</span></div></div>
         </div>
         <div class="pitch-speed-facts">
-          <article><strong>130<span>ms</span></strong><p>to pick the right specialist: one Prism call for every request.</p></article>
+          <article><strong>130<span>ms</span></strong><p>for one Prism call to read the turn: which specialist, a yes or no, undo, or talk not for Kiro.</p></article>
           <article><strong>93<span>ms</span></strong><p>for the voice to start: replies stream as they’re written.</p></article>
-          <article><strong>6<span>ms</span></strong><p>to confirm or undo: “हाँ”, “नहीं”, “लास्ट एंट्री हटा दो” need no model.</p></article>
+          <article><strong>6<span>ms</span></strong><p>for code to save once the owner agrees. No model ever writes to the books.</p></article>
         </div>
         <div class="pitch-models"><p class="pitch-card-label">Small models, on the shop’s own CPU · time per 100 ms of audio</p>
           <div><b>3.7 ms</b><span>GTCRN noise cleanup</span></div><div><b>42 ms</b><span>VoxLock owner voice</span></div><div><b>0.3 ms</b><span>Silero speech detection</span></div><div><b>80 ms</b><span>Turn model, per decision</span></div><div><b>18 ms</b><span>CAM++ owner check, per clip</span></div>
@@ -92,9 +121,15 @@ function slides() {
       </div>
     </section>`,
     `<section class="pitch-slide pitch-dependencies" aria-labelledby="pitch-dependencies-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">Current MVP stack · Alternative paths</p>
-        <h2 id="pitch-dependencies-title">Sarvam helped us ship. The provider choices can evolve.</h2>
-        <p class="pitch-provider-note">The MVP uses Sarvam for convenience. Our ledger checks, tools and shop records stay in Kiro.</p>
+      <div class="pitch-slide-body"><p class="pitch-kicker">Risks &amp; challenges</p>
+        <h2 id="pitch-dependencies-title">What could go wrong, and how we handle it.</h2>
+        <div class="pitch-safety-strip pitch-risks">
+          <p><b>A misheard word</b><span>Checks before every write, read-backs, undo, and a stock count instead of negative stock.</span></p>
+          <p><b>Someone else speaks</b><span>Only the owner’s voice is kept; talk meant for others gets no reply.</span></p>
+          <p><b>A noisy shop</b><span>Noise cleanup on the device; the owner’s voice isolated once enrolled.</span></p>
+          <p><b>One cloud provider</b><span>Every layer is swappable; the agent already falls back through a ranked list of models.</span></p>
+        </div>
+
         <div class="pitch-dependency-scroll"><table class="pitch-dependency-table"><thead><tr><th>Layer</th><th>Running today</th><th>Alternatives to evaluate</th><th>What we preserve</th></tr></thead><tbody>
           <tr><th scope="row">Routing</th><td>Sarvam Prism</td><td><a href="https://www.jev-llm.com/use-cases/category/llm-routing/" target="_blank" rel="noopener">Jev</a> or a local intent classifier.</td><td>Route to the right specialist, with scoped tools.</td></tr>
           <tr><th scope="row">LLM</th><td>sarvam-105b-conversations</td><td>Groq-hosted open models; other tool-capable APIs or self-hosted LLMs.</td><td>Python validates writes. Balances come from the ledger.</td></tr>
@@ -103,9 +138,9 @@ function slides() {
         </tbody></table></div>
         <div class="pitch-next"><div class="pitch-next-head"><p class="pitch-card-label">What’s next</p><a class="button dark small" href="#voice">Back to the live demo</a></div>
           <ol>
-            <li><b>Answer during the pause.</b><span>Start understanding the sentence during the 0.9 s wait. If you don’t continue, the reply comes about half a second sooner. Nothing saves until the turn really ends.</span></li>
-            <li><b>Stronger guardrails.</b><span>Catch more talk meant for customers (9 of 14 go silent in our test today) and double-check spoken amounts before the read-back.</span></li>
-            <li><b>Longer compound requests.</b><span>Four or five instructions at once can get mixed up today. Split them into separate tasks first, then handle each one.</span></li>
+            <li><b>Answer during the pause.</b><span>Start understanding during the 0.9 s wait: replies about half a second sooner. Nothing saves until the turn ends.</span></li>
+            <li><b>Analytics and stock suggestions.</b><span>What to stock, what to keep and which expiry dates to check, guided by sales and seasonal demand.</span></li>
+            <li><b>Longer compound requests.</b><span>Split four or five instructions at once into separate tasks first, then handle each one.</span></li>
           </ol>
         </div>
       </div>
@@ -114,26 +149,16 @@ function slides() {
 }
 
 export function mountPitch(main) {
-  const hero = main.querySelector('.hero');
-  const languages = main.querySelector('.language-strip');
-  const opening = document.createElement('section');
-  opening.className = 'pitch-slide pitch-opening';
-  opening.setAttribute('aria-label', 'Kiro overview');
-  const openingBody = document.createElement('div');
-  openingBody.className = 'pitch-slide-body';
-  openingBody.append(hero, languages);
-  opening.append(openingBody);
-  main.innerHTML = `<div class="pitch-scroll" style="--pitch-count:${chapters.length}"><div class="pitch-stage"><div class="pitch-track"></div><footer class="pitch-controls"><div class="pitch-caption"><span class="pitch-position" aria-live="polite">01 / 06</span><span class="pitch-chapter">Meet Kiro</span></div><nav class="pitch-dots" aria-label="Pitch slides">${chapters.map((chapter,index) => `<button type="button" data-pitch-slide="${index}" aria-label="${chapter}" aria-current="${index===0?'step':'false'}"><span></span></button>`).join('')}</nav><div class="pitch-buttons"><span class="pitch-scroll-hint">Scroll to explore</span><button type="button" data-pitch-back>Back</button><button type="button" data-pitch-next>Next</button></div></footer></div></div>`;
+  main.innerHTML = `<div class="pitch-scroll" style="--pitch-count:${chapters.length}"><div class="pitch-stage"><div class="pitch-track"></div><footer class="pitch-controls"><div class="pitch-caption"><span class="pitch-position" aria-live="polite">01 / ${String(chapters.length).padStart(2,'0')}</span><span class="pitch-chapter">${chapters[0]}</span></div><nav class="pitch-dots" aria-label="Pitch slides">${chapters.map((chapter,index) => `<button type="button" data-pitch-slide="${index}" aria-label="${chapter}" aria-current="${index===0?'step':'false'}"><span></span></button>`).join('')}</nav><div class="pitch-buttons"><span class="pitch-scroll-hint">Scroll to explore</span><button type="button" data-pitch-back>Back</button><button type="button" data-pitch-next>Next</button></div></footer></div></div>`;
   const root = main.querySelector('.pitch-scroll');
   const stage = root.querySelector('.pitch-stage');
   const track = root.querySelector('.pitch-track');
-  track.append(opening);
-  track.insertAdjacentHTML('beforeend', slides().join(''));
+  track.insertAdjacentHTML('beforeend', problemSlide() + slides().join(''));
   const panels = [...track.children];
   const last = chapters.length - 1;
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const header = document.querySelector('.site-header');
-  let index = -1, disposed = false, timer, width = 0;
+  let index = -1, width = 0;
 
   // The strip sits at `position` (in slides) and a spring pulls it to `goal`: a little settle at the end, and
   // a gesture can take over mid-flight. While a finger or a scroll is still deciding, the strip leans toward it.
@@ -275,28 +300,6 @@ export function mountPitch(main) {
     if (direction !== undefined) { event.preventDefault(); goTo(index + direction); }
     else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); goTo(event.key === 'Home' ? 0 : last); }
   }
-  const target = hero.querySelector('.hero-hindi');
-  target.classList.add('pitch-typewriter');
-  target.setAttribute('aria-label', 'Speak, and the accounts are taken care of. Hindi, Kannada and Bangla.');
-  target.innerHTML = '<span data-typewriter aria-hidden="true"></span><span class="pitch-caret" aria-hidden="true"></span>';
-  const text = target.querySelector('[data-typewriter]');
-  const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined,{granularity:'grapheme'}) : null;
-  let language = 0, length = 0, deleting = false;
-  function type() {
-    if (disposed || document.hidden) return;
-    const phrase = taglines[language];
-    const letters = segmenter ? [...segmenter.segment(phrase.text)].map(part=>part.segment) : Array.from(phrase.text);
-    target.lang = phrase.lang;
-    if (reduced.matches) { text.textContent = phrase.text; return; }
-    length += deleting ? -1 : 1;
-    text.textContent = letters.slice(0,length).join('');
-    let delay = deleting ? 45 : 90;
-    if (!deleting && length >= letters.length) { deleting = true; delay = 2200; }
-    else if (deleting && length <= 0) { deleting = false; language = (language+1)%taglines.length; delay = 350; }
-    timer = setTimeout(type, delay);
-  }
-  function visibility() { clearTimeout(timer); if (!document.hidden) type(); }
-  function motion() { clearTimeout(timer); type(); }
   const resize = new ResizeObserver(measure);
   root.addEventListener('click', click);
   stage.addEventListener('wheel', wheel, {passive:false});
@@ -305,15 +308,12 @@ export function mountPitch(main) {
   stage.addEventListener('touchend', touchEnd);
   stage.addEventListener('touchcancel', touchEnd);
   window.addEventListener('keydown', keys);
-  document.addEventListener('visibilitychange', visibility);
-  reduced.addEventListener('change', motion);
   resize.observe(stage); resize.observe(header);
   position = goal = rememberedSlide;  // back on Home: the slide you left, without sliding there again
-  select(rememberedSlide); measure(); type();
+  select(rememberedSlide); measure();
   return () => {
-    disposed = true; clearTimeout(timer); clearTimeout(wheelTimer); cancelAnimationFrame(frame); resize.disconnect();
+    clearTimeout(wheelTimer); cancelAnimationFrame(frame); resize.disconnect();
     root.removeEventListener('click', click);
     window.removeEventListener('keydown', keys);
-    document.removeEventListener('visibilitychange', visibility); reduced.removeEventListener('change', motion);
   };
 }

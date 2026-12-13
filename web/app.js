@@ -72,32 +72,13 @@ function wave() { return '<div class="orb-wave" aria-hidden="true">' + '<i></i>'
 let disposePitch;
 
 function home() {
-  main.innerHTML = `
-    <section class="hero">
-      <div class="hero-copy"><div class="eyebrow">For the shop that never stops</div>
-        <h1>Your shop.<br>Your voice.<br><em>All accounted for.</em></h1>
-        <p class="hero-hindi" lang="hi">बोलिए, हिसाब हो जाएगा।</p>
-        <p class="hero-description">Keep your hands on the counter.<br>Let Kiro take care of the accounts.<br>Sales, udhaar, stock — just say it.</p>
-        <div class="hero-actions"><a class="button dark" href="#voice">${icon('wave')} Talk to Kiro</a><a class="button ghost" href="#dashboard">See your shop ${icon('grid')}</a></div>
-        <p class="hero-footnote">${icon('globe')} Speak your language. Mix it up. Be yourself.</p>
-      </div>
-      <div class="hero-scene" aria-label="An example of recording a sale by voice">
-        <span class="scene-caption">A LITTLE LESS WORK. A LOT MORE FLOW.</span><div class="scene-glow"></div><span class="little-star" aria-hidden="true">✳</span>
-        <div class="hero-orb">${wave()}</div>
-        <div class="speech-note"><small>JUST SAY SOMETHING LIKE</small>“Kiro, do Maggi cash beche.”</div>
-        <div class="receipt-note"><div class="receipt-heading">${icon('circleCheck')} A simple sale, neatly recorded.</div><div class="receipt-line"><span>Maggi × 2</span><span>₹30</span></div><div class="receipt-line total"><span>Total · Cash</span><span>₹30</span></div><small>Illustrative example · uses your shop’s prices</small></div>
-        <span class="scene-footer"><i></i> MADE FOR REAL SHOP CONVERSATIONS</span>
-      </div>
-    </section>
-    <div class="language-strip"><small>ONE SHOP. MANY LANGUAGES.</small><span>हिन्दी</span><span>English</span><span>ಕನ್ನಡ</span><span>தமிழ்</span><span>বাংলা</span><span>And all your in-betweens.</span></div>
-    `;
   disposePitch = mountPitch(main);
 }
 function voice() {
   main.innerHTML = `<section class="voice-view" data-state="idle" aria-label="Talk to Kiro">
     <div class="voice-top"><div class="voice-top-left"><span class="tiny-badge">${icon('globe')} Your language. Your pace.</span></div><button class="text-link" data-action="setup" id="setup-label">Set up my voice</button></div>
     <div class="voice-center"><p class="eyebrow"><span lang="hi">आपकी दुकान की आवाज़</span> · Your shop’s voice</p><h1 class="voice-heading" id="voice-heading">Let’s talk shop.</h1><p class="voice-subtitle" id="voice-subtitle">A sale, a payment, a quick question.<br>Just tell Kiro what’s on your mind.</p>
-      <div class="orb-container"><div class="orb-halo"></div><div class="voice-orb">${wave()}</div></div>
+      <div class="orb-container"><div class="orb-halo"></div><button type="button" class="voice-orb" data-action="start" aria-label="Start a conversation">${wave()}</button></div>
       <div class="voice-status" role="status"><span class="status-dot"></span><span id="voice-status">Ready when you are</span><span class="window-bar" id="window-bar" hidden><b></b></span></div>
       <p class="voice-last" id="voice-last"></p>
       <div class="suggestions" id="voice-suggestions"><span class="suggestion">“Do Maggi cash beche”</span><span class="suggestion">“Aaj kitni bikri hui?”</span></div>
@@ -128,6 +109,7 @@ function renderVoiceState() {
   const mode = state.paused ? 'paused' : state.speaking ? 'speaking' : state.thinking ? 'thinking'
     : state.connected ? (state.awake || state.holding ? 'listening' : 'waiting') : 'idle';
   document.querySelector('.voice-view').dataset.state = mode;
+  document.querySelector('.voice-orb').disabled = state.connecting || state.connected;  // it only starts a conversation
   const heading = {idle:'Let’s talk shop.', waiting:'Say “Kiro” to begin.', listening:state.holding ? 'Go ahead. I’m here.' : 'I’m listening.', thinking:'A moment for the details.', speaking:'Here’s what I have.', paused:'Take your time.'};
   const seconds = state.settings?.listen_until_silence_seconds;
   const subtitle = {idle:'A sale, a payment, a quick question.\nJust tell Kiro what’s on your mind.', waiting:'Kiro is waiting to hear its name.\nOr hold the talk button — no wake word needed.', listening:state.holding ? 'Let go when you’ve finished speaking.' : `Just talk, no need to say “Kiro”.\n${seconds ? `After ${seconds} seconds of quiet, say “Kiro” again.` : 'Kiro keeps listening until you end the conversation.'}`, thinking:'Checking your shop’s records and keeping things in order.', speaking:'You can say “Kiro” to interrupt,\nor hold the talk button to jump in.', paused:'Your microphone is muted. Unmute whenever you’re ready.'};

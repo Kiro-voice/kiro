@@ -533,3 +533,124 @@ body[data-page="home"] { overflow:hidden; overscroll-behavior:none; }
   .pitch-next-head { margin-bottom:8px; }
 }
 
+
+/* Competitive edge & adoption: today's options and why voice wins, beside what makes Kiro usable at a counter */
+.pitch-edge h2 { margin-bottom:26px; }
+.pitch-edge-grid { display:grid; grid-template-columns:.9fr 1.1fr; gap:48px; align-items:start; }
+.pitch-edge-grid .pitch-capabilities { margin:12px 0 20px; }
+.pitch-edge-why { border-radius:15px; background:#281e17; color:#f7e7c8; padding:18px 22px; }
+.pitch-edge-why p { font-size:clamp(16px,1.35vw,19px); line-height:1.55; margin-top:6px; color:#eadcc4; }
+.pitch-usps { list-style:none; padding:0; margin:0; display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.pitch-usps li { background:#fff9ef; border:1px solid #e3cfa9; border-radius:16px; padding:16px 18px; }
+.pitch-usps h3 { font-size:18px; line-height:1.3; margin-bottom:6px; }
+.pitch-usps p { font-size:14px; line-height:1.55; color:#6f5845; }
+.pitch-usps .pitch-usp-moat { background:#f6e3c0; border-color:#d9b06c; }
+.pitch-counter-line b { color:#9e5515; font-weight:600; }
+.pitch-risks { margin:0 0 18px; }
+@media(min-width:1001px) and (max-height:850px) {
+  .pitch-edge h2 { font-size:42px; margin-bottom:18px; }
+  .pitch-usps { gap:10px; }
+  .pitch-usps li { padding:12px 15px; }
+  .pitch-usps p { font-size:13px; line-height:1.5; }
+  .pitch-edge-grid .pitch-capabilities { margin:8px 0 14px; gap:9px; }
+  .pitch-edge-grid .pitch-capabilities p { font-size:15px; padding-bottom:9px; }
+  .pitch-edge-why { padding:14px 18px; }
+  .pitch-consequences { gap:12px; }
+  .pitch-consequences article { padding:16px 22px; }
+  .pitch-consequences h3 { font-size:25px; margin:6px 0 8px; }
+  .pitch-consequences p { font-size:16px; }
+  .pitch-risks { margin-bottom:12px; }
+}
+@media(max-width:1000px) {
+  .pitch-edge-grid { grid-template-columns:1fr; gap:24px; }
+}
+@media(max-width:700px) {
+  .pitch-usps { grid-template-columns:1fr; gap:10px; }
+  .pitch-usps li { padding:15px; }
+  .pitch-usps p { font-size:15px; }
+  .pitch-risks { grid-template-columns:1fr; gap:14px; }
+}
+
+/* Risks: the strip, the provider table and what's next on one screen */
+.pitch-dependencies h2 { margin-bottom:20px; }
+.pitch-dependencies .pitch-dependency-table thead th,.pitch-dependencies .pitch-dependency-table tbody th,
+.pitch-dependencies .pitch-dependency-table td { padding:8px 13px; }
+.pitch-risks { padding:14px 22px; }
+@media(min-width:1001px) and (max-height:850px) {
+  .pitch-dependencies h2 { margin-bottom:14px; }
+  .pitch-risks { padding:11px 18px; }
+  .pitch-risks span { font-size:13px; }
+}
+@media(max-width:700px) {
+  .pitch-dependencies .pitch-dependency-table tbody th,.pitch-dependencies .pitch-dependency-table td { padding:7px 0; }
+}
+@media(min-width:1001px) and (max-height:850px) {
+  .pitch-edge h2 { margin-bottom:12px; }
+  .pitch-edge .pitch-footnote { margin-top:10px; }
+  .pitch-dependencies h2 { font-size:34px; margin-bottom:12px; }
+  .pitch-dependencies .pitch-dependency-table thead th,.pitch-dependencies .pitch-dependency-table tbody th,
+  .pitch-dependencies .pitch-dependency-table td { padding:5px 12px; font-size:13px; }
+}
+
+@media(min-width:1001px) and (max-height:850px) {
+}
+
+/* The problem, first slide: who faces it and what it costs. Sizes follow the screen height, so it fills a laptop
+   and a large monitor alike. */
+/* centred with auto margins: a slide taller than the screen still scrolls from its top */
+.pitch-pain .pitch-slide-body,.pitch-meet .pitch-slide-body { display:flex; flex-direction:column; }
+.pitch-pain-grid,.pitch-meet .pitch-demo-grid { margin-block:auto; }
+.pitch-pain-grid { width:100%; display:grid; grid-template-columns:1.05fr 1fr; gap:clamp(40px,5.5vw,90px); align-items:center; }
+.pitch-pain h2 { font-size:clamp(40px,6.4vh,66px); line-height:1.08; margin-bottom:clamp(20px,3.6vh,38px); }
+.pitch-pain-text { font-size:clamp(18px,2.5vh,24px); line-height:1.6; margin-top:8px; max-width:620px; }
+.pitch-pain-juggle { list-style:none; padding:0; margin:clamp(20px,3.4vh,34px) 0 0; display:flex; flex-wrap:wrap; gap:10px; }
+.pitch-pain-juggle li { display:flex; align-items:center; gap:8px; padding:9px 15px 9px 11px; border-radius:40px; background:#fff6e6;
+  border:1px solid #e2c99f; font-size:clamp(14px,1.8vh,17px); font-weight:500; color:#5b3a20; }
+.pitch-pain-juggle svg { width:20px; height:20px; fill:none; stroke:#c46a17; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.pitch-pain-callout { margin-top:clamp(20px,3.4vh,34px); padding:clamp(14px,2.2vh,20px) 22px; border-left:4px solid var(--marigold);
+  background:#f6e6c6; border-radius:0 12px 12px 0; font-size:clamp(18px,2.6vh,25px); line-height:1.45; font-weight:500; color:var(--ink); }
+.pitch-pain-costs { display:grid; gap:clamp(12px,2.2vh,20px); }
+.pitch-pain-costs > .pitch-card-label { margin-bottom:-2px; }
+.pitch-pain-costs article { display:grid; grid-template-columns:auto 1fr; gap:20px; align-items:center; border-radius:18px; background:#251c17;
+  padding:clamp(18px,3vh,30px) clamp(20px,2.2vw,30px); }
+.pitch-pain-icon { display:grid; place-items:center; width:clamp(48px,7vh,64px); height:clamp(48px,7vh,64px); border-radius:50%; background:#f0ac37; }
+.pitch-pain-icon svg { width:52%; height:52%; fill:none; stroke:#251c17; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.pitch-pain-costs h3 { font-family:'Rozha One',Georgia,serif; font-weight:400; font-size:clamp(24px,3.6vh,36px); line-height:1.15; color:#f0ac37; }
+.pitch-pain-costs p { font-size:clamp(15px,2vh,19px); line-height:1.45; color:#e5dac8; margin-top:4px; }
+@media(max-width:1000px) {
+  .pitch-pain-grid { grid-template-columns:1fr; gap:28px; }
+}
+@media(max-width:700px) {
+  .pitch-pain h2 { font-size:34px; }
+  .pitch-pain-costs article { gap:14px; padding:16px; }
+  .pitch-pain-costs h3 { font-size:24px; }
+}
+.pitch-pain-costs h3 { text-wrap:balance; }
+
+
+/* Meet Kiro: the promise, what it does, and the two ways to see it, beside an example conversation */
+.pitch-meet .pitch-demo-grid { width:100%; grid-template-columns:1.15fr 1fr; gap:clamp(36px,4.5vw,80px); }
+.pitch-meet h2 { font-size:clamp(36px,5.6vh,60px); line-height:1.08; margin-bottom:clamp(18px,3vh,30px); }
+.pitch-meet h2 em { font-style:normal; color:#c46a17; }
+.pitch-meet .pitch-lead { font-size:clamp(17px,2.4vh,22px); max-width:600px; color:var(--ink); }
+.pitch-meet .pitch-capabilities { margin:clamp(16px,3vh,28px) 0; }
+.pitch-meet .pitch-capabilities p { font-size:clamp(15px,2vh,18px); }
+@media(max-width:1000px) { .pitch-meet .pitch-demo-grid { grid-template-columns:1fr; } }
+@media(max-width:700px) { .pitch-meet h2 { font-size:34px; } }
+.pitch-meet .pitch-capabilities p { grid-template-columns:clamp(150px,13vw,200px) 1fr; }
+
+/* Technical depth: three layers, then proof points */
+.pitch-arch .pitch-slide-body { display:flex; flex-direction:column; }
+.pitch-arch-inner { margin-block:auto; }
+.pitch-arch h2 { font-size:clamp(36px,5.6vh,60px); line-height:1.08; margin-bottom:clamp(18px,3vh,32px); }
+.pitch-arch h2 em { font-style:normal; color:#c46a17; }
+.pitch-layers { display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(14px,1.6vw,24px); }
+.pitch-layers article { background:#fff9ef; border:1px solid #e3cfa9; border-radius:18px; padding:clamp(18px,2.8vh,28px) clamp(18px,1.8vw,26px); display:flex; flex-direction:column; }
+.pitch-layers h3 { font-size:clamp(19px,2.6vh,24px); line-height:1.25; margin:8px 0 12px; }
+.pitch-layers ul { margin:0; padding-left:18px; display:grid; gap:8px; }
+.pitch-layers li { font-size:clamp(14px,1.9vh,17px); line-height:1.5; color:#6f5845; }
+.pitch-layers li::marker { color:#c98a3a; }
+.pitch-layers small { margin-top:auto; padding-top:14px; font-size:12px; color:#957658; }
+.pitch-layers article:last-child { background:#f6e3c0; border-color:#d9b06c; }
+@media(max-width:1000px) { .pitch-layers { grid-template-columns:1fr; } }
+@media(max-width:700px) { .pitch-arch h2 { font-size:34px; } }

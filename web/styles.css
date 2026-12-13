@@ -790,6 +790,11 @@ button:active,.button:active {
   animation:orb-rest 10s ease-in-out infinite
 }
 
+/* The orb is also a start button: tapping it starts the conversation, like "Start a conversation" */
+button.voice-orb { border:0; padding:0; font:inherit; color:inherit; cursor:pointer; }
+button.voice-orb:focus-visible { outline:3px solid var(--ink); outline-offset:6px; }
+button.voice-orb:disabled { cursor:default; }
+
 .voice-orb:after {
   content:'';
   position:absolute;
