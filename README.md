@@ -102,7 +102,6 @@ The speech models go in `models/`; the `Dockerfile` lists each file and where to
 | What | Command |
 |---|---|
 | Run the tests | `python -m unittest discover -s tests` |
-| Reset to the demo shop (database, memory notes, reply language), backing up the old data | `scripts/reset.sh` |
 | Agent logs | `data/logs/agent.jsonl` |
 
 Settings such as the wake-word window, turn wait, noise cleanup and confirmation limits are in `config.yaml`.
