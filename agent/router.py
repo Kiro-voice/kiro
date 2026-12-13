@@ -13,11 +13,12 @@ load_dotenv()
 # Per specialist: when the answer is yes, and when it is no. Prism's docs ask for each answer's condition.
 DOMAINS = {
     "sales": ("current_request tells something to record now about money: items sold, udhaar given, udhaar paid back, "
-              "a shop expense, or a fix to such an entry. E.g. '2 मैगी बेचे', '<name> ने 100 वापस किए', '150 डिलीवरी खर्च लिखो'.",
+              "a shop expense, or a fix to such an entry, also when said as 'note कर लो', 'लिख लो' or 'याद रखना'. "
+              "E.g. '2 मैगी बेचे', '<name> ने 100 वापस किए', '150 डिलीवरी खर्च लिखो'.",
               "current_request only asks a question (including whether something was recorded), is about supplier "
               "stock or prices, is something to remember, or says not to save yet."),
     "inventory": ("current_request tells about stock a supplier delivered, a new item for the shop, a changed selling price, "
-                  "or a fix to a stock entry. E.g. '20 पारले-जी आए', '10 पैकेट ब्रेड मंगा लिए', 'Diet Coke रखना शुरू करेंगे', "
+                  "or a fix to a stock entry, also when said as 'note कर लो', 'लिख लो' or 'याद रखना'. E.g. '20 पारले-जी आए', '10 पैकेट ब्रेड मंगा लिए', 'Diet Coke रखना शुरू करेंगे', "
                   "'मैगी का दाम 16 कर दो'.",
                   "Items were sold or given to a customer (बिका, बेचा, दिया), or current_request only asks about stock, "
                   "or is about money or memory."),
@@ -25,11 +26,12 @@ DOMAINS = {
                 "what a customer owes, or whether an entry was recorded. E.g. 'आज कितना बिका', '<item> का दाम क्या है', '<name> का कितना बाकी है', "
                 "'Coca-Cola की बिक्री note हुई?'.",
                 "current_request tells something to record, or asks about remembered shop facts such as opening hours."),
-    "memory": ("current_request asks to remember, recall, change or forget a lasting shop fact (hours, closing day, supplier "
-               "details, preferences), mentions something to follow up later (a promise, a question to confirm, a coming "
-               "visit), or asks Kiro to talk in another language from now on. E.g. 'याद रखना रविवार को बंद है', "
-               "'परसों MCD वाले आएंगे', 'दुकान कब बंद रहती है', 'अब से English में बात करो'.",
-               "current_request is only about sales, payments, stock or totals in the books."),
+    "memory": ("current_request asks to remember, recall, change or forget something the books can't hold: a lasting shop "
+               "fact (hours, closing day, supplier details, preferences), something to follow up later (a promise, a "
+               "question to confirm, a coming visit), or asks Kiro to talk in another language from now on. E.g. "
+               "'याद रखना रविवार को बंद है', 'परसों MCD वाले आएंगे', 'दुकान कब बंद रहती है', 'अब से English में बात करो'.",
+               "current_request is only about a sale, udhaar, payment, stock, a new product, an expense or totals in the books, "
+               "even when it says 'note कर लो', 'लिख लो' or 'याद रखना': those are entries in the books, not notes."),
 }
 # The guardrail: Kiro only helps run the shop. It's one more answer to the primary question, so Prism weighs it
 # against a greeting or a half-finished sentence ("ठीक है" alone scored 0.93 as its own yes/no question), at no extra call.

@@ -1,7 +1,7 @@
 // Home-page pitch: a strip of slides, one page per scroll, swipe or key, moved by a spring.
 // Voice, dashboard and the AI backend stay independent of this presentation.
 // One slide per judging criterion, in its order: problem & market, edge & adoption, technical depth, risks.
-const chapters = ['The problem', 'The market', 'Meet Kiro', 'Why Kiro wins', 'How it works', 'Speed', 'Risks'];
+const chapters = ['The problem', 'Market & adoption', 'Go-to-market', 'Meet Kiro', 'Why Kiro wins', 'How it works', 'Speed', 'Risks'];
 let rememberedSlide = 0;
 // The recorded demo (Google Drive): the button opens it in a new tab.
 const DEMO_VIDEO_URL = 'https://drive.google.com/file/d/1dYwWB3azltmbSrondhRu5E9eA-d89-Z9/view?usp=sharing';
@@ -39,15 +39,33 @@ function problemSlide() {
 function slides() {
   return [
     `<section class="pitch-slide pitch-problem" aria-labelledby="pitch-problem-title">
-      <div class="pitch-slide-body"><p class="pitch-kicker">Problem &amp; market opportunity</p>
+      <div class="pitch-slide-body"><div class="pitch-market-inner"><p class="pitch-kicker">Market &amp; adoption potential</p>
         <h2 id="pitch-problem-title">Millions of shops.<br>Books kept from memory.</h2>
-        <div class="pitch-stats">
-          <article><strong class="pitch-stat-range">13–14<span>M</span></strong><p>estimated kirana stores across India. A huge neighbourhood economy, built around the counter.</p><a href="https://redseer.com/digests/rethinking-fmcg-market-in-indias-hybrid-retail-economy/" target="_blank" rel="noopener">Redseer · March 2026 estimate</a></article>
-          <article><strong class="pitch-stat-range">85–90<span>%</span></strong><p>of mass grocery retail is still driven by traditional trade. Small shops remain central to everyday buying.</p><a href="https://redseer.com/digests/rethinking-fmcg-market-in-indias-hybrid-retail-economy/" target="_blank" rel="noopener">Redseer · March 2026 analysis</a></article>
-          <article><strong>57<span>%</span></strong><p>of urban internet users prefer regional-language content. Digital tools should speak their language.</p><a href="https://2025.indiadigitalsummit.in/wp-content/uploads/2025/01/Led-by-Surge-in-Indic-Language-Adoption.pdf" target="_blank" rel="noopener">IAMAI–Kantar · 2024 data, published Jan 2025</a></article>
-        </div>
-        <p class="pitch-footnote">Source dates and populations are shown. The language statistic is about urban internet users, not a survey of kirana owners.</p>
-      </div>
+        <ol class="pitch-market-steps">
+          <li><b>13–14M</b><p>kirana stores in India</p><small>Redseer, March 2026 estimate</small></li>
+          <li><b>85–90%</b><p>of mass grocery retail still runs through traditional trade: kiranas and neighbourhood shops</p><small>Redseer, March 2026</small></li>
+          <li><b>80%</b><p>of kiranas assumed to have UPI, so about 10.4–11.2M shops already use technology. 94% of small merchants have adopted UPI.</p><small>Govt. study of 2,199 small merchants in 15 states, 2025 · 80% is our assumption</small></li>
+          <li><b>26%</b><p>of owners find learning new tools hard. Voice removes that barrier.</p><small>Flourish &amp; 60 Decibels survey of 200 kirana owners, 2022</small></li>
+          <li><b>1 in 7</b><p>small businesses joined Khatabook within about 2–3 years of launch: 10M monthly merchants of 6.3–7.3 crore</p><small>Company figure, Business Standard · NSS 2015–16, govt. survey 2023–24</small></li>
+          <li class="pitch-market-target"><b>1 lakh+</b><p><strong>Our target:</strong> 1% of digitised shops in the next 2–3 years, about 15 times more conservative than Khatabook.</p><small>Our estimate</small></li>
+        </ol>
+      </div></div>
+    </section>`,
+    `<section class="pitch-slide pitch-gtm" aria-labelledby="pitch-gtm-title">
+      <div class="pitch-slide-body"><div class="pitch-gtm-inner"><p class="pitch-kicker">Go-to-market plan</p>
+        <div class="pitch-gtm-grid"><div class="pitch-gtm-hook">
+          <h2 id="pitch-gtm-title">But who cares?</h2>
+          <p>People don’t switch from something that works for them every day. A busy kirana owner won’t start talking to a new app just because it exists, and will keep going with the flow.</p>
+          <p class="pitch-gtm-turn">So we don’t start with small shops.</p>
+        </div><ol class="pitch-gtm-steps">
+          <li><span class="pitch-card-label">Phase 1</span><h3>Start with organised stores</h3>
+            <p>Supermarkets and organised stores already log every sale, on a keyboard. Kiro takes over part of that work for 1–2 hours a day.</p></li>
+          <li><span class="pitch-card-label">Phase 2</span><h3>Prove it in parallel</h3>
+            <p>They type a sale and say it too, so their own records check Kiro’s accuracy. We learn what’s easy, what they want and what’s missing, then connect Kiro to their system so they can just speak.</p></li>
+          <li><span class="pitch-card-label">Phase 3</span><h3>Spread to kiranas, by word of mouth</h3>
+            <p>Shop owners hear that the big stores in their locality use it, and try it too. By then the product is refined in real stores, so they’re far more likely to stay.</p></li>
+        </ol></div>
+      </div></div>
     </section>`,
     `<section class="pitch-slide pitch-demo pitch-meet" aria-labelledby="pitch-demo-title">
       <div class="pitch-slide-body">
@@ -129,19 +147,17 @@ function slides() {
           <p><b>A noisy shop</b><span>Noise cleanup on the device; the owner’s voice isolated once enrolled.</span></p>
           <p><b>One cloud provider</b><span>Every layer is swappable; the agent already falls back through a ranked list of models.</span></p>
         </div>
-
-        <div class="pitch-dependency-scroll"><table class="pitch-dependency-table"><thead><tr><th>Layer</th><th>Running today</th><th>Alternatives to evaluate</th><th>What we preserve</th></tr></thead><tbody>
-          <tr><th scope="row">Routing</th><td>Sarvam Prism</td><td><a href="https://www.jev-llm.com/use-cases/category/llm-routing/" target="_blank" rel="noopener">Jev</a> or a local intent classifier.</td><td>Route to the right specialist, with scoped tools.</td></tr>
-          <tr><th scope="row">LLM</th><td>sarvam-105b-conversations</td><td>Groq-hosted open models; other tool-capable APIs or self-hosted LLMs.</td><td>Python validates writes. Balances come from the ledger.</td></tr>
-          <tr><th scope="row">Speech to text</th><td>Sarvam saaras:v4 · codemix</td><td><a href="https://huggingface.co/openai/whisper-large-v3" target="_blank" rel="noopener">Whisper via Groq / self-hosting</a>; <a href="https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support" target="_blank" rel="noopener">Azure Speech</a>.</td><td>Test mixed languages, accents and numbers before switching.</td></tr>
-          <tr><th scope="row">Text to speech</th><td>Sarvam bulbul:v4-flash</td><td><a href="https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd" target="_blank" rel="noopener">Google Chirp 3 HD</a>; <a href="https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support" target="_blank" rel="noopener">Azure Speech</a>.</td><td>Natural multilingual replies, with streaming and latency checks.</td></tr>
+        <p class="pitch-provider-note"><b>API cost</b> at Sarvam’s list prices. Any layer can switch to its fallback for the best price and quality.</p>
+        <div class="pitch-dependency-scroll"><table class="pitch-dependency-table pitch-cost-table"><thead><tr><th>Layer</th><th>Running today</th><th>List price (excl. GST)</th><th>Fallbacks</th><th>What we preserve</th></tr></thead><tbody>
+          <tr><th scope="row">Routing</th><td>Sarvam Prism</td><td>₹4 per 1M input tokens</td><td><a href="https://www.jev-llm.com/use-cases/category/llm-routing/" target="_blank" rel="noopener">Jev</a> or a local intent classifier.</td><td>Route to the right specialist, with scoped tools.</td></tr>
+          <tr><th scope="row">LLM</th><td>sarvam-105b-conversations</td><td>₹10 in, ₹25 out per 1M tokens</td><td>Groq-hosted open models; other tool-capable APIs or self-hosted LLMs.</td><td>Python validates writes. Balances come from the ledger.</td></tr>
+          <tr><th scope="row">Speech to text</th><td>Sarvam saaras:v4 · codemix</td><td>₹0.49 per minute of audio</td><td><a href="https://huggingface.co/openai/whisper-large-v3" target="_blank" rel="noopener">Whisper via Groq / self-hosting</a>; <a href="https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support" target="_blank" rel="noopener">Azure Speech</a>.</td><td>Test mixed languages, accents and numbers before switching.</td></tr>
+          <tr><th scope="row">Text to speech</th><td>Sarvam bulbul:v4-flash</td><td>₹2 per 1,000 characters</td><td><a href="https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd" target="_blank" rel="noopener">Google Chirp 3 HD</a>; <a href="https://learn.microsoft.com/en-us/azure/ai-services/speech-service/language-support" target="_blank" rel="noopener">Azure Speech</a>.</td><td>Natural multilingual replies, with streaming and latency checks.</td></tr>
         </tbody></table></div>
-        <div class="pitch-next"><div class="pitch-next-head"><p class="pitch-card-label">What’s next</p><a class="button dark small" href="#voice">Back to the live demo</a></div>
-          <ol>
-            <li><b>Answer during the pause.</b><span>Start understanding during the 0.9 s wait: replies about half a second sooner. Nothing saves until the turn ends.</span></li>
-            <li><b>Analytics and stock suggestions.</b><span>What to stock, what to keep and which expiry dates to check, guided by sales and seasonal demand.</span></li>
-            <li><b>Longer compound requests.</b><span>Split four or five instructions at once into separate tasks first, then handle each one.</span></li>
-          </ol>
+        <div class="pitch-unknowns">
+          <article><span class="pitch-card-label">Consent</span><b>The mic hears customers too</b><p>No audio is stored, only the owner’s voice is kept, and talk not meant for Kiro gets no reply.</p></article>
+          <article><span class="pitch-card-label">What we don’t know yet</span><b>Accuracy in real shops</b><p>Tested on our own sessions and public speech datasets, not yet on real counters, accents and dialects.</p></article>
+          <article><span class="pitch-card-label">What we don’t know yet</span><b>Real usage and cost per shop</b><p>How many requests a shop makes, and how much talk gets transcribed, decide the real monthly cost.</p></article>
         </div>
       </div>
     </section>`,

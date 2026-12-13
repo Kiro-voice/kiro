@@ -386,8 +386,9 @@ body[data-page="home"] { overflow:hidden; overscroll-behavior:none; }
   .pitch-local-stack span { font-size:15px; }
   .pitch-dependency-table tbody th { width:auto; }
   .pitch-dependency-table td:nth-child(2):before { content:'Running today'; }
-  .pitch-dependency-table td:nth-child(3):before { content:'Alternatives'; }
-  .pitch-dependency-table td:nth-child(4):before { content:'What stays'; }
+  .pitch-dependency-table td:nth-child(3):before { content:'List price'; }
+  .pitch-dependency-table td:nth-child(4):before { content:'Fallbacks'; }
+  .pitch-dependency-table td:nth-child(5):before { content:'What stays'; }
 }
 @media(min-width:1001px) and (max-height:850px) {
   .pitch-opening .hero h1 { font-size:48px; }
@@ -654,3 +655,66 @@ body[data-page="home"] { overflow:hidden; overscroll-behavior:none; }
 .pitch-layers article:last-child { background:#f6e3c0; border-color:#d9b06c; }
 @media(max-width:1000px) { .pitch-layers { grid-template-columns:1fr; } }
 @media(max-width:700px) { .pitch-arch h2 { font-size:34px; } }
+
+/* Market & adoption potential: six numbered steps from the market to our target */
+.pitch-problem .pitch-slide-body { display:flex; flex-direction:column; }
+.pitch-market-inner { margin-block:auto; }
+.pitch-problem h2 { font-size:clamp(36px,5.6vh,60px); line-height:1.08; margin-bottom:clamp(18px,3vh,32px); }
+.pitch-market-steps { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(14px,2.4vh,24px) clamp(18px,2vw,32px); counter-reset:step; }
+.pitch-market-steps li { counter-increment:step; position:relative; border-top:3px solid var(--marigold); padding-top:clamp(10px,1.6vh,16px); display:flex; flex-direction:column; }
+.pitch-market-steps li::before { content:counter(step); position:absolute; top:clamp(10px,1.6vh,16px); right:0; width:24px; height:24px; border-radius:50%;
+  display:grid; place-items:center; background:#f3e3c5; color:#8f4a14; font-size:12px; font-weight:600; }
+.pitch-market-steps b { font-family:'Rozha One',Georgia,serif; font-weight:400; font-size:clamp(36px,5.6vh,58px); line-height:1.05; color:var(--ink); }
+.pitch-market-steps p { font-size:clamp(14px,1.95vh,18px); line-height:1.45; margin-top:6px; max-width:380px; }
+.pitch-market-steps small { margin-top:auto; padding-top:8px; font-size:12px; color:#957658; line-height:1.45; }
+.pitch-market-target { background:#251c17; border-top-color:#f0ac37 !important; border-radius:0 0 16px 16px; padding:clamp(10px,1.6vh,16px) 18px 14px !important; }
+.pitch-market-target b { color:#f0ac37; }
+.pitch-market-target p, .pitch-market-target strong { color:#f8efde; }
+.pitch-market-target small { color:#b9a689; }
+.pitch-market-target::before { right:18px !important; background:#f0ac37 !important; color:#251c17 !important; }
+@media(max-width:1000px) { .pitch-market-steps { grid-template-columns:1fr 1fr; } }
+@media(max-width:700px) { .pitch-market-steps { grid-template-columns:1fr; } .pitch-problem h2 { font-size:34px; } }
+
+/* Risks: API list prices in the provider table, then consent and what we don't know yet */
+.pitch-cost-table tbody th { width:12% !important; }
+.pitch-cost-table td:nth-child(2) { width:18% !important; }
+.pitch-cost-table td:nth-child(3) { width:16% !important; font-weight:500; color:#5b3a20; }
+.pitch-cost-table td:nth-child(4) { width:27% !important; }
+.pitch-cost-table td:nth-child(5) { width:27% !important; }
+.pitch-dependencies .pitch-provider-note { margin:0 0 10px; font-size:clamp(14px,1.9vh,17px); }
+.pitch-dependencies .pitch-provider-note b { color:var(--ink); font-weight:600; }
+.pitch-unknowns { display:grid; grid-template-columns:repeat(3,1fr); gap:clamp(12px,1.4vw,20px); margin-top:clamp(12px,2vh,18px); }
+.pitch-unknowns article { background:#fff9ef; border:1px solid #e3cfa9; border-radius:14px; padding:clamp(10px,1.6vh,16px) 18px; }
+.pitch-unknowns b { display:block; font-size:clamp(15px,2vh,17px); font-weight:600; color:var(--ink); margin-top:4px; }
+.pitch-unknowns p { font-size:clamp(13px,1.8vh,15px); line-height:1.5; color:var(--muted); margin-top:4px; }
+@media(max-width:1000px) { .pitch-unknowns { grid-template-columns:1fr; } }
+.pitch-dependencies h2 { font-size:clamp(30px,4.8vh,46px) !important; margin-bottom:clamp(12px,2vh,20px) !important; }
+.pitch-dependencies .pitch-risks { margin-bottom:clamp(10px,1.6vh,16px); }
+.pitch-unknowns article { padding:clamp(8px,1.3vh,14px) 16px; }
+@media(min-width:1001px) and (max-height:850px) {
+  .pitch-dependencies h2 { font-size:31px !important; margin-bottom:10px !important; }
+  .pitch-dependencies .pitch-provider-note { font-size:14px; margin-bottom:6px; }
+  .pitch-unknowns { margin-top:10px; }
+  .pitch-unknowns article { padding:7px 14px; }
+  .pitch-unknowns b { font-size:15px; margin-top:2px; }
+  .pitch-unknowns p { font-size:13px; margin-top:2px; }
+}
+
+/* Go-to-market: the twist on the left, three phases on the right */
+.pitch-gtm .pitch-slide-body { display:flex; flex-direction:column; }
+.pitch-gtm-inner { margin-block:auto; }
+.pitch-gtm-grid { display:grid; grid-template-columns:.85fr 1.15fr; gap:clamp(36px,4.5vw,80px); align-items:center; }
+.pitch-gtm h2 { font-size:clamp(44px,7.4vh,78px); line-height:1.02; margin-bottom:clamp(16px,2.6vh,26px); }
+.pitch-gtm-hook > p { font-size:clamp(17px,2.4vh,22px); line-height:1.55; color:var(--ink); max-width:520px; }
+.pitch-gtm-turn { margin-top:clamp(16px,2.8vh,28px); padding:clamp(12px,2vh,18px) 22px; border-left:4px solid var(--marigold); background:#f6e6c6;
+  border-radius:0 12px 12px 0; font-family:'Rozha One',Georgia,serif; font-size:clamp(22px,3.2vh,32px) !important; line-height:1.25 !important; }
+.pitch-gtm-steps { list-style:none; margin:0; padding:0; display:grid; gap:clamp(12px,2vh,18px); position:relative; }
+.pitch-gtm-steps li { position:relative; background:#fff9ef; border:1px solid #e3cfa9; border-radius:16px; padding:clamp(14px,2.4vh,22px) clamp(18px,1.8vw,26px); }
+.pitch-gtm-steps li:last-child { background:#251c17; border-color:#251c17; }
+.pitch-gtm-steps li:last-child h3 { color:#f0ac37; }
+.pitch-gtm-steps li:last-child p { color:#e5dac8; }
+.pitch-gtm-steps li:not(:last-child)::after { content:'↓'; position:absolute; left:50%; bottom:clamp(-17px,-1.4vh,-12px); transform:translateX(-50%); color:#c98a3a; font-size:14px; z-index:1; }
+.pitch-gtm-steps h3 { font-size:clamp(19px,2.8vh,26px); line-height:1.25; margin:4px 0 6px; }
+.pitch-gtm-steps p { font-size:clamp(14px,1.95vh,17px); line-height:1.5; color:#6f5845; }
+@media(max-width:1000px) { .pitch-gtm-grid { grid-template-columns:1fr; } }
+@media(max-width:700px) { .pitch-gtm h2 { font-size:40px; } }
