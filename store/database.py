@@ -24,7 +24,7 @@ def migrate_sales(connection):
     """Add payment allocations without changing any existing ledger values."""
     columns = {column["name"] for column in inspect(connection).get_columns("sales")}
     for name, definition in {"discount_paise": "INTEGER NOT NULL DEFAULT 0",
-                             "cash_paise": "INTEGER", "upi_paise": "INTEGER"}.items():
+                             "cash_paise": "INTEGER", "upi_paise": "INTEGER", "gross_paise": "INTEGER"}.items():
         if name not in columns:
             connection.execute(text(f"ALTER TABLE sales ADD COLUMN {name} {definition}"))
 

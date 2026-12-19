@@ -28,7 +28,12 @@ def ids(config: RunnableConfig) -> tuple[str, str]:
 class BillItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item: str
-    quantity: float = Field(gt=0, allow_inf_nan=False)
+    quantity: float | None = Field(default=None, gt=0, allow_inf_nan=False,
+        description="How many, as the owner said it, in the unit they said. Null when they said a rupee value instead")
+    unit: str | None = Field(default=None,
+        description="The unit the owner said with the quantity (ग्राम, किलो, ml, लीटर, पैकेट...), or null. The shop code converts it")
+    rupees: float | None = Field(default=None, gt=0, allow_inf_nan=False,
+        description="When the owner said how much money's worth of this item ('₹30 के चावल'): those rupees, with quantity null")
     price_each: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     stock_before: float | None = Field(default=None, ge=0, allow_inf_nan=False,
         description="Only when kiro asked how many were in stock before this sale: the number the owner answered")
@@ -38,6 +43,8 @@ class DeliveryItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     item: str
     quantity: float = Field(gt=0, allow_inf_nan=False)
+    unit: str | None = Field(default=None,
+        description="The unit the owner said with the quantity (ग्राम, किलो, ml, लीटर, पैकेट...), or null. The shop code converts it")
 
 
 def propose(kind: str, arguments: dict, config: RunnableConfig) -> str:
@@ -59,7 +66,9 @@ def record_bill(items: list[BillItem], payments: list[BillPayment], customer: st
                 config: RunnableConfig, discount: float = 0,
                 bill_total: float | None = None, more_to_save: bool = False) -> str:
     """Record items the owner sold: one call with every item of the bill.
-    items: each item as named in Known items, with its quantity; price_each only if the owner said a different price.
+    items: each item as named in Known items, with its quantity and the unit the owner said ("250 ग्राम" is quantity 250,
+      unit ग्राम; the shop code converts), or with rupees when the owner said a money's worth ("₹30 के चावल": rupees 30,
+      quantity null). price_each only if the owner said a different price per unit.
     payments: only what the owner actually said about payment. Nothing said means payments=[] and the sale is cash.
       Each entry is {method: cash|upi|udhaar, amount in rupees, quote: the owner's exact short words for it}.
       A method said without an amount ("सब उधार पे") is one entry with amount=null, meaning the rest of the bill.
@@ -68,6 +77,17 @@ def record_bill(items: list[BillItem], payments: list[BillPayment], customer: st
       know most buyers' names. Items given on udhaar go here, never through add_udhaar.
     bill_total / discount: only if the owner stated them.
     more_to_save: true if the request has another write after this bill (e.g. a repayment), else false."""
+    for line in items:
+        if (line.quantity is None) == (line.rupees is None):
+            return as_json({"status": "invalid_tool_call", "reason": "quantity_or_rupees",
+                            "next": f"Give {line.item} either a quantity or rupees, not both and not neither."})
+    source = config.get("configurable", {}).get("source_text", config.get("configurable", {}).get("owner_text", ""))
+    for line in items:
+        worth = rupee_worth(source, line.item)
+        if worth is not None and line.rupees is None:  # "₹30 के चावल" once went in as 1 किलो, ₹60
+            return as_json({"status": "invalid_tool_call", "reason": "rupee_value_as_quantity",
+                            "next": f"The owner said ₹{worth:g} worth of {line.item}, not a quantity: send that line with "
+                                    f"rupees={worth:g} and quantity=null."})
     methods = [payment.method for payment in payments]
     if len(methods) != len(set(methods)):
         return as_json(transactions.rejected("duplicate_payment_method", "एक भुगतान तरीके की रकम जोड़कर बताइए।"))
@@ -81,7 +101,6 @@ def record_bill(items: list[BillItem], payments: list[BillPayment], customer: st
         quotes[payment.method] = payment.quote
     arguments = {"items": [item.model_dump() for item in items], **allocations,
                  "customer": customer, "discount": discount, "bill_total": bill_total}
-    source = config.get("configurable", {}).get("source_text", config.get("configurable", {}).get("owner_text", ""))
     try:
         catalogue, _ = records.shop_names()
         others = [name for item in catalogue for name in (item.name, item.name_en)
@@ -105,6 +124,20 @@ def record_delivery(items: list[DeliveryItem], config: RunnableConfig, more_to_s
                         "next": f"{result['name']} is not in Known items. Add it with add_item, putting this delivery's "
                                 "quantity in add_item's quantity, instead of record_delivery."})
     return as_json(result)
+
+
+# "₹30 के चावल", "30 रुपये का आटा": a money's worth of an item, not a quantity of it
+RUPEE_WORTH = re.compile(r"(?:₹\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:रुपए|रुपये|रूपए|रूपये|रुपया|rupees?|rupaye|rs\.?))"
+                         r"\s*(?:के|का|की|ka|ke|ki)(?=\s|$)", re.IGNORECASE)
+
+
+def rupee_worth(source: str, item: str):
+    """The rupees the owner said this item was worth, when they named it right after "₹N के"."""
+    for match in RUPEE_WORTH.finditer(source):
+        after = " ".join(source[match.end():].split()[:3])
+        if mentioned(after, item):
+            return float(match.group(1) or match.group(2))
+    return None
 
 
 def counted_item(source: str, amount: float):

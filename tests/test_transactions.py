@@ -174,6 +174,46 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.queries.customer_statement('Ramesh')['reason'], 'ambiguous_customer')
         self.assertEqual(self.propose('credit', {'customer': 'Ramesh Kumar', 'amount': 100})['status'], 'saved')
 
+    def test_loose_items_by_rupee_value_or_in_grams_and_millilitres(self):
+        def line(items):
+            result = self.propose(args={'items': items})
+            entry = result['entries'][0]
+            return entry['quantity'], entry['total']
+        self.assertEqual(line([{'item': 'Rice', 'rupees': 30}]), (0.5, 30))  # ₹60 a kilo
+        self.assertEqual(line([{'item': 'Rice', 'rupees': 50}]), (0.833, 50))  # the line costs what was said
+        self.assertEqual(line([{'item': 'Sugar', 'quantity': 250, 'unit': 'ग्राम'}]), (0.25, 11.25))
+        self.assertEqual(line([{'item': 'Sugar', 'quantity': 125, 'unit': 'g'}]), (0.125, 5.63))  # 5.625, rounded up
+        self.assertEqual(line([{'item': 'Mustard Oil', 'quantity': 500, 'unit': 'ml'}]), (0.5, 85))
+        self.assertEqual(line([{'item': 'Maggi', 'rupees': 30}]), (2, 30))
+        with self.session() as session:
+            payload, *_ = self.tx.prepare(session, 'bill', {'items': [{'item': 'Rice', 'rupees': 30}]})
+        self.assertTrue(self.tx.describe('bill', payload).startswith('500 ग्राम चावल 30 रुपये'))
+
+    def test_a_value_or_unit_that_does_not_fit_the_item_is_asked_not_guessed(self):
+        sales = self.count(Sale)
+        uneven = self.propose(args={'items': [{'item': 'Maggi', 'rupees': 20}]})
+        self.assertEqual(uneven['question'], '20 रुपये में 1.333 पैकेट मैगी बनते हैं। कितने पैकेट बिके?')
+        grams_of_packets = self.propose(args={'items': [{'item': 'Maggi', 'quantity': 250, 'unit': 'ग्राम'}]})
+        self.assertEqual(grams_of_packets['reason'], 'unit_mismatch')
+        packets_of_loose = self.propose(args={'items': [{'item': 'Rice', 'quantity': 2, 'unit': 'पैकेट'}]})
+        self.assertIn('चावल किलो के हिसाब से है', packets_of_loose['question'])
+        self.assertEqual(self.count(Sale), sales)
+
+    def test_loose_sale_keeps_exact_money_in_persisted_totals(self):
+        result = self.propose(args={'items': [{'item': 'Rice', 'rupees': 50}]})
+        entry_id = int(result['entries'][0]['entry_id'].split('-')[1])
+        with self.session() as session:
+            sale = session.get(Sale, entry_id)
+            self.assertEqual(sale.quantity, 0.833)
+            self.assertEqual(sale.price_each, 60)
+            self.assertEqual(sale.total, 50)
+            self.assertEqual(sale.paid_by('cash'), 50)
+            self.assertEqual(session.scalar(select(Sale.total).where(Sale.id == entry_id)), 50)
+        rounded = self.propose(args={'items': [{'item': 'Sugar', 'quantity': 125, 'unit': 'g'}]})
+        with self.session() as session:
+            sale = session.get(Sale, int(rounded['entries'][0]['entry_id'].split('-')[1]))
+            self.assertEqual(sale.total, 5.63)
+
     def test_quantities_above_10_need_confirmation(self):
         self.assertEqual(self.propose(args={'items': [{'item': 'Maggi', 'quantity': 10}]})['status'], 'saved')
         self.assertEqual(self.propose(args={'items': [{'item': 'Maggi', 'quantity': 11}]})['status'], 'pending_confirmation')
@@ -314,6 +354,10 @@ class TransactionTests(unittest.TestCase):
         self.assertEqual(self.stock(), self.initial_stock - 2)
         self.assertEqual(self.confirm()['status'], 'saved')
         self.assertEqual(self.stock(), self.initial_stock - 3)
+        with self.session() as session:
+            sale = session.get(Sale, int(sale_id.split('-')[1]))
+            self.assertEqual(sale.total, 45)
+            self.assertEqual(sale.cash_paise, 4500)
         self.propose('price', {'item': 'Maggi', 'new_price': 17})
         self.assertEqual(self.tx.records.check_stock('Maggi')['price'], 15)
         self.confirm()
@@ -344,8 +388,8 @@ class TransactionTests(unittest.TestCase):
             connection.execute(text('INSERT INTO sales VALUES (1, 2, 15)'))
             self.db.migrate_sales(connection)
             self.db.migrate_sales(connection)
-            row = connection.execute(text('SELECT quantity, price_each, discount_paise, cash_paise, upi_paise FROM sales')).one()
-            self.assertEqual(tuple(row), (2, 15, 0, None, None))
+            row = connection.execute(text('SELECT quantity, price_each, discount_paise, cash_paise, upi_paise, gross_paise FROM sales')).one()
+            self.assertEqual(tuple(row), (2, 15, 0, None, None, None))
 
     def test_old_drafts_gain_expanded_without_losing_pending_proposals(self):
         engine = create_engine('sqlite://')

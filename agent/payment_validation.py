@@ -25,7 +25,7 @@ def bill_text(source, items, other_items=()):
     ("2 बिसलेरी बिकीं, वो cash में हैं"); clauses about other items or a repayment are left out.
     When one item is in two bills ("1 अमूल बटर cash में बेचे और सौरव ने 2 अमूल बटर उधार लिए"), the clause
     whose number matches this bill's quantity is this bill's."""
-    quantities = {line["item"]: line.get("quantity") for line in items}
+    quantities = {line["item"]: line.get("quantity") if line.get("quantity") is not None else line.get("rupees") for line in items}
     clauses = re.split(CLAUSE_BREAK, source)
     repeated = {name for name in quantities if sum(mentioned(clause, name) for clause in clauses) > 1}
     kept, ours = [], True

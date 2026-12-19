@@ -6,7 +6,7 @@ Times are stored in UTC.
 
 from datetime import datetime, timezone
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, String, Text, func
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -82,12 +82,18 @@ class Sale(Base):
 
     # Null allocations identify older rows; their single payment_mode remains authoritative.
     discount_paise: Mapped[int] = mapped_column(default=0, server_default="0")
+    gross_paise: Mapped[int | None]  # exact line amount; quantity may be rounded to the nearest gram
     cash_paise: Mapped[int | None]
     upi_paise: Mapped[int | None]
 
     @hybrid_property
     def total(self) -> float:
-        return self.quantity * self.price_each - self.discount_paise / 100
+        gross = self.gross_paise / 100 if self.gross_paise is not None else self.quantity * self.price_each
+        return gross - self.discount_paise / 100
+
+    @total.expression
+    def total(cls):
+        return func.coalesce(cls.gross_paise / 100.0, cls.quantity * cls.price_each) - cls.discount_paise / 100.0
 
     def paid_by(self, mode: str) -> float:
         allocation = self.cash_paise if mode == "cash" else self.upi_paise

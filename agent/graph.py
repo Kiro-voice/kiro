@@ -61,7 +61,8 @@ def about(call):
     """What a tool call is about, in the owner's terms, so a question can name it ("2 कोका-कोला")."""
     args = call["args"]
     if args.get("items"):
-        return " और ".join(f"{line.get('quantity', 0):g} {line.get('item', '')}" for line in args["items"])
+        return " और ".join(f"{line['quantity']:g} {line.get('item', '')}" if line.get("quantity") is not None
+                           else f"{line.get('rupees') or 0:g} रुपये का {line.get('item', '')}" for line in args["items"])
     if args.get("customer") and args.get("amount"):
         return f"{args['customer']} के {args['amount']:g} रुपये"
     return args.get("item") or args.get("customer") or args.get("name") or args.get("description") or ""
@@ -73,7 +74,9 @@ def already_saved(call, receipts):
     args = call["args"]
     for receipt in receipts:
         if receipt.get("type") in ("sale", "stock_in") and call["name"] in ("record_bill", "record_delivery"):
-            if any(line.get("quantity") == receipt["quantity"] and mentioned(line.get("item", ""), receipt["item"])
+            if any((line.get("quantity") == receipt["quantity"] or
+                    (line.get("rupees") is not None and line["rupees"] == receipt.get("total")))
+                   and mentioned(line.get("item", ""), receipt["item"])
                    for line in args.get("items") or []):
                 return True
         elif receipt.get("type") in ("udhaar_given", "udhaar_paid") and call["name"] in ("add_udhaar", "udhaar_paid"):

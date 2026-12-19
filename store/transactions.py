@@ -10,7 +10,7 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -55,6 +55,34 @@ def quantity(value):
         raise ValueError("मात्रा सही और शून्य से ज़्यादा बताइए।") from None
 
 
+# Units an owner may say for a loose item, as (the shop's unit they belong to, how many of it one is)
+UNITS = {**dict.fromkeys(("ग्राम", "gram", "grams", "gm", "gms", "g"), ("किलो", Decimal("0.001"))),
+         **dict.fromkeys(("किलो", "किलोग्राम", "kilo", "kilos", "kg", "kgs"), ("किलो", Decimal(1))),
+         **dict.fromkeys(("ml", "मिली", "मिलीलीटर", "एमएल", "millilitre", "milliliter"), ("लीटर", Decimal("0.001"))),
+         **dict.fromkeys(("लीटर", "litre", "liter", "litres", "liters", "ltr", "l"), ("लीटर", Decimal(1)))}
+COUNTED = {"पैकेट", "packet", "packets", "pkt", "पीस", "piece", "pieces", "pcs", "बोतल", "bottle", "bottles"}
+LOOSE = {"किलो", "लीटर"}
+
+
+def in_item_unit(said, item_unit):
+    """How many of the item's own unit one said unit is: 250 ग्राम of a किलो item is 0.25. None when the two
+    don't go together (ग्राम of something sold by the packet)."""
+    key = (said or "").strip().casefold()
+    if not key or key == item_unit.casefold():
+        return Decimal(1)
+    if key in UNITS:
+        base, factor = UNITS[key]
+        return factor if base == item_unit else None
+    return None if key in COUNTED and item_unit in LOOSE else Decimal(1)
+
+
+def amount_of(quantity, unit):
+    """A quantity as said aloud: under a किलो or लीटर in grams or millilitres."""
+    if unit in LOOSE and quantity < 1:
+        return f"{quantity * 1000:g} {'ग्राम' if unit == 'किलो' else 'मिलीलीटर'}"
+    return f"{quantity:g} {unit}"
+
+
 def rejected(reason, question, **fields):
     return {"status": "not_saved", "reason": reason, "question": question, **fields}
 
@@ -97,9 +125,23 @@ def prepare(session, kind, args):
             if item.id in seen:
                 raise ValueError("एक सामान की मात्रा जोड़कर एक ही पंक्ति में बताइए।")
             seen.add(item.id)
-            qty = quantity(line["quantity"])
             price = paise(line.get("price_each") if line.get("price_each") is not None else item.price, positive=True)
-            gross = paise(Decimal(str(qty)) * Decimal(price) / 100, positive=True) if kind == "bill" else 0
+            if kind == "bill" and line.get("rupees") is not None:
+                # "₹30 के चावल": the line costs exactly what was said; the quantity follows from the price
+                gross = paise(line["rupees"], positive=True)
+                worth = Decimal(gross) / price
+                if item.unit not in LOOSE and worth != worth.to_integral_value():
+                    return None, None, None, rejected("uneven_amount", f"{gross / 100:g} रुपये में {worth.quantize(Decimal('0.001')).normalize():f} {item.unit} "
+                                                      f"{item.name} बनते हैं। कितने {item.unit} बिके?")
+                qty = quantity(worth.quantize(Decimal("0.001")))
+            else:
+                factor = in_item_unit(line.get("unit"), item.unit)
+                if factor is None:
+                    return None, None, None, rejected("unit_mismatch", f"{item.name} {item.unit} के हिसाब से है। "
+                                                      f"कितने {item.unit}, या कितने रुपये का, बताइए।")
+                qty = quantity(Decimal(str(line["quantity"])) * factor)
+                # 0.125 किलो at 45 rupees is 5.625: rounded to the paisa
+                gross = paise((Decimal(str(qty)) * Decimal(price) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP), positive=True) if kind == "bill" else 0
             lines.append({"item_id": item.id, "item": item.name, "unit": item.unit,
                           "quantity": qty, "price_paise": price, "gross_paise": gross})
             # More sold than the books hold: ask how many there really were, never let stock go below zero.
@@ -281,9 +323,9 @@ def describe(kind, payload, *, full=True):
         if not full:
             text = f"{len(lines)} सामान"
         elif kind == "bill":
-            text = ", ".join(f"{line['quantity']:g} {line['unit']} {line['item']} {rupees(line['gross_paise'])}" for line in lines)
+            text = ", ".join(f"{amount_of(line['quantity'], line['unit'])} {line['item']} {rupees(line['gross_paise'])}" for line in lines)
         else:
-            text = ", ".join(f"{line['quantity']:g} {line['unit']} {line['item']}" for line in lines)
+            text = ", ".join(f"{amount_of(line['quantity'], line['unit'])} {line['item']}" for line in lines)
         if kind == "delivery":
             return f"{text} स्टॉक में आए।"
         counts = "".join(f"स्टॉक में {line['item']} {line['counted']:g} {line['unit']} थे, रिकॉर्ड में {line['recorded']:g} "
@@ -318,7 +360,7 @@ CONFIRM = "सही है तो हाँ बोलिए, मैं से�
 def owed(kind, payload):
     """What goes on a new customer's udhaar, said in the question so a wrong amount can be heard."""
     if kind == "bill":
-        items = ", ".join(f"{line['quantity']:g} {line['unit']} {line['item']}" for line in payload["items"])
+        items = ", ".join(f"{amount_of(line['quantity'], line['unit'])} {line['item']}" for line in payload["items"])
         return f"{items} के {rupees(payload['payments']['udhaar'])}"
     return rupees(payload["amount_paise"])
 
@@ -426,6 +468,7 @@ def apply(session, kind, payload):
             mode = "split" if allocations["cash"] and allocations["upi"] else "cash" if allocations["cash"] else "upi" if allocations["upi"] else "udhaar"
             buyer = session.get(Customer, payload["customer_id"]) if payload["customer_id"] else None
             row = Sale(item=item, quantity=line["quantity"], price_each=line["price_paise"] / 100,
+                       gross_paise=line["gross_paise"],
                        discount_paise=discount, cash_paise=allocations["cash"], upi_paise=allocations["upi"],
                        udhaar_amount=allocations["udhaar"] / 100, payment_mode=mode,
                        customer=buyer, customer_name=buyer.name if buyer else None)

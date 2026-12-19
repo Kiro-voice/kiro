@@ -436,3 +436,15 @@ class AgentGraphTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(e['type'] == 'tool' and 'already_saved' in e['result'] for e in events))
         self.assertEqual(self.records.udhaar_list('सुनील')['owes'], 50)
         self.assertEqual(self.sale_count(), self.initial_sales + 1)
+
+    async def test_a_rupee_value_sent_as_a_quantity_is_sent_back(self):
+        wrong = call('record_bill', {'items': [{'item': 'चावल', 'quantity': 1}], 'payments': [], 'customer': None})
+        right = call('record_bill', {'items': [{'item': 'चावल', 'quantity': None, 'rupees': 30}], 'payments': [], 'customer': None})
+        events = await self.run_agent(['sales'], {'sales': self.model(wrong, right)}, text='कीरो, ₹30 के चावल बिके')
+        self.assertTrue(any(e['type'] == 'tool' and 'rupee_value_as_quantity' in e['result'] for e in events))
+        self.assertEqual(self.records.check_stock('Rice')['stock'], 24.5)
+
+    def test_different_delivery_quantity_is_not_a_duplicate(self):
+        proposed = {'name': 'record_delivery', 'args': {'items': [{'item': 'मैगी', 'quantity': 3}]}}
+        receipts = [{'type': 'stock_in', 'item': 'मैगी', 'quantity': 2}]
+        self.assertFalse(self.module.already_saved(proposed, receipts))

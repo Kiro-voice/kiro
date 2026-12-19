@@ -22,8 +22,8 @@ SHOP_TIME = ZoneInfo("Asia/Kolkata")
 
 
 def num(x: float) -> float | int:
-    """3.0 -> 3, 2.5 -> 2.5 (so results read cleanly)."""
-    return int(x) if float(x).is_integer() else round(x, 2)
+    """3.0 -> 3, 2.5 -> 2.5 (so results read cleanly). Three decimals keep grams of a kilo (0.833); money has two at most."""
+    return int(x) if float(x).is_integer() else round(x, 3)
 
 
 # ---------- finding things by spoken name ----------
@@ -356,6 +356,8 @@ def apply_correction(session, entry_id: str, new_value: float) -> dict:
                    "old_quantity": num(entry.quantity), "new_quantity": num(new_value)}
         old_total = entry.total if kind == "sale" else 0
         entry.quantity = new_value
+        if kind == "sale":
+            entry.gross_paise = None  # a corrected quantity is repriced at the recorded unit price
         if kind == "sale" and entry.udhaar_amount:
             customer = entry.customer
             whole = entry.udhaar_amount >= old_total  # all on udhaar: the udhaar follows the new total

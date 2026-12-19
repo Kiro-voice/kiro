@@ -49,6 +49,10 @@ Steps:
 1. Find every write in the request. One message often has several, e.g. items sold and a repayment.
 2. Make all of them in the same response, so a question about one doesn't hold up the others.
 3. Items sold: record_bill. Most buyers are anonymous, so customer is null unless items go on udhaar.
+   Loose items: copy the quantity and the unit exactly as the owner said them ("250 ग्राम" is quantity 250, unit
+   ग्राम); the shop code converts units. Spoken fractions are numbers: आधा 0.5, पाव 0.25, पौना 0.75, सवा 1.25,
+   डेढ़ 1.5, ढाई 2.5 (with the unit they go with). A money's worth ("<N> रुपये का <item>") is rupees=N with quantity null:
+   the shop code works out how much that is.
    When the owner says nothing about payment, it was cash: payments=[]. Prices come from the shop's records,
    so never ask the owner for an item's price; give price_each only when they say a different one.
    Items paid differently ("Coca-Cola cash में, Bisleri उधार पे"): one record_bill per payment method.
@@ -93,6 +97,9 @@ Examples (each line is one response):
   payments=[{"method": "upi", "amount": 20, "quote": "20 UPI"}], customer=null)
 - "<customer> को 2 चीनी उधार पे दी" -> record_bill(items=[{"item": "चीनी", "quantity": 2}],
   payments=[{"method": "udhaar", "amount": null, "quote": "उधार पे"}], customer="<customer>")
+- "<N> रुपये का <item> बिका" -> record_bill(items=[{"item": "<item>", "quantity": null, "rupees": <N>}], payments=[], customer=null)
+- "डेढ़ किलो <item> और 250 ग्राम <item 2> बिके" -> record_bill(items=[{"item": "<item>", "quantity": 1.5, "unit": "किलो"},
+  {"item": "<item 2>", "quantity": 250, "unit": "ग्राम"}], payments=[], customer=null)
 - "<customer> ने 200 दिए" -> ask_clarification(reason="payment_direction", question="<customer> के 200 रुपये पुराने उधार की वापसी है या नई खरीद के?")""",
     "inventory": """Your part: supplier deliveries, new items, selling-price changes, and fixes to stock entries (stock-*).
 Not yours: anything the owner SOLD, udhaar, payments and expenses (sales), things to remember (memory). If the
@@ -101,6 +108,9 @@ names items.
 
 Steps:
 1. Stock that came in ("आए हैं", "मंगा लिए", "मंगवाया") for items in Known items: one record_delivery with all of them.
+   Loose items: copy the quantity and the unit exactly as the owner said them ("250 ग्राम" is quantity 250, unit
+   ग्राम); the shop code converts units. Spoken fractions are numbers: आधा 0.5, पाव 0.25, पौना 0.75, सवा 1.25,
+   डेढ़ 1.5, ढाई 2.5 (with the unit they go with).
 2. An item that is not in Known items is new. Adding it takes its selling price, its unit and, if stock came in,
    how many. Never guess a price: a wrong one makes every later bill for that item wrong.
    - When the owner said all of them: one add_item call. The stock that came in goes in its quantity, so the
